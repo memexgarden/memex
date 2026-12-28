@@ -1,0 +1,7 @@
+{
+  "delete-usage-data": {
+    "source": "handlers/delete-usage-data.ts",
+    "handler": "deleteUsageData",
+    "options": "deleteUsageDataOptions"
+  }
+}

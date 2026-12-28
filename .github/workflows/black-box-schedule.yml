@@ -1,0 +1,312 @@
+name: Black box schedule
+
+# The full E2E black box suite, each day on `main`. The project owns this file.
+# It replaces `black-box-suite.yml` of the template, which has no Memex
+# backend. Never add a pull_request or merge_group trigger: this suite needs
+# a Stripe test key and takes more than an hour of runner time. It calls no AI
+# provider: a fake OpenRouter answers. See
+# docs/agents/e2e-testing.md.
+on:
+  schedule:
+    - cron: "17 0 * * *"
+  workflow_dispatch:
+    inputs:
+      group:
+        description: One group instead of the full suite
+        required: false
+        default: all
+        type: choice
+        options:
+          [
+            all,
+            content,
+            library,
+            harness,
+            ai,
+            search,
+            extension-fresh,
+            extension-shared-1,
+            extension-shared-2,
+            backend,
+          ]
+
+permissions:
+  contents: read
+
+# Two runs on `main` would both write the failure issue and use one Stripe
+# test account.
+concurrency:
+  group: black-box-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BLACK_BOX_GROUPS: ${{ (inputs.group || 'all') == 'all' && 'content library harness ai search extension-fresh extension-shared-1 extension-shared-2 backend' || inputs.group }}
+
+jobs:
+  android:
+    name: Android phone tests
+    if: ${{ github.ref == 'refs/heads/main' && (inputs.group || 'all') == 'all' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      E2E_NS: mobile-ci
+      E2E_PORT_OFFSET: "7000"
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Run the Android suite
+        uses: ./.github/actions/android-e2e
+        with:
+          stripe-secret-key: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+
+      - name: Collect only test names and results for the daily report
+        id: collect
+        if: ${{ always() && hashFiles('testing/e2e/.artifacts/mobile/report.json') != '' }}
+        run: |
+          mkdir -p android-results
+          jq '{run: {summary: .run.summary, results: [.run.results[] | {file, titlePath, status, selected}]}}' \
+            testing/e2e/.artifacts/mobile/report.json > android-results/report.json
+
+      - name: Keep the Android report
+        if: ${{ always() && steps.collect.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: black-box-group-android
+          path: android-results/report.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  black-box:
+    name: Black box (${{ matrix.group }})
+    # Not a runner variable: a job with keys stays on GitHub's own runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((inputs.group || 'all') == 'all' && '["content","library","harness","ai","search","extension-fresh","extension-shared-1","extension-shared-2","backend"]' || format('["{0}"]', inputs.group)) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Set up pinned Node, pnpm and dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      # A push to `main` saved this build. The group builds what is missing.
+      - name: Make the key of the test build
+        id: build-key
+        run: |
+          key=$(node testing/e2e/scripts/backend-namespace.mjs build-key)
+          echo "key=e2e-build-$RUNNER_OS-$RUNNER_ARCH-$key" >> "$GITHUB_OUTPUT"
+          echo "web=${key##*-}" >> "$GITHUB_OUTPUT"
+
+      - name: Get the test build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e/_build
+          key: ${{ steps.build-key.outputs.key }}
+
+      - name: Restore React Compiler results
+        if: ${{ matrix.group != 'backend' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/react-compiler-babel
+          key: react-compiler-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-key.outputs.web }}
+
+      - name: Get the backend programs
+        uses: ./.github/actions/backend-programs
+
+      - name: Install the browser
+        if: ${{ matrix.group != 'backend' }}
+        run: pnpm run test:e2e:install
+
+      # Ubuntu blocks the sandbox of a Chrome that no package installed.
+      - name: Let Chrome start with its sandbox
+        if: ${{ startsWith(matrix.group, 'extension-') }}
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # One test pays in Stripe's test mode and gets the events from this tool.
+      - name: Install the Stripe command line tool
+        if: ${{ matrix.group == 'backend' }}
+        env:
+          STRIPE_CLI_VERSION: 1.57.0
+          STRIPE_CLI_SHA256: 6928521fa1cdffa49948c4aafc56283642b0d8b822ce75db1023686dc6a22458
+        run: |
+          archive="stripe_${STRIPE_CLI_VERSION}_linux_x86_64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --remote-name \
+            "https://github.com/stripe/stripe-cli/releases/download/v${STRIPE_CLI_VERSION}/${archive}"
+          echo "${STRIPE_CLI_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir stripe-cli
+          tar --extract --gzip --file "$archive" --directory stripe-cli stripe
+          echo "$RUNNER_TEMP/stripe-cli" >> "$GITHUB_PATH"
+
+      # Only reviewed code gets the key. On another branch the group runs
+      # without it, and the scenarios that need it fail.
+      - name: Run the group
+        env:
+          GROUP: ${{ matrix.group }}
+          STRIPE_SECRET_KEY: ${{ github.ref == 'refs/heads/main' && (matrix.group == 'library' || matrix.group == 'backend') && secrets.E2E_STRIPE_SECRET_KEY || '' }}
+        run: node scripts/ci/run-black-box.mjs "$GROUP"
+
+      - name: Keep the reports, also after a failure
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: black-box-group-${{ matrix.group }}
+          path: testing/e2e/.artifacts/groups/${{ matrix.group }}
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 7
+
+  results:
+    name: Join and report the results
+    outputs:
+      suite: ${{ steps.join.outcome }}
+    needs: [black-box, android]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      # A group that did not run has no report, and the next step says so.
+      - name: Get the reports of the groups
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for group in $BLACK_BOX_GROUPS; do
+            gh run download "$GITHUB_RUN_ID" --name "black-box-group-$group" --dir "testing/e2e/.artifacts/groups/$group" &
+          done
+          wait
+
+      - name: Get the Android report
+        if: ${{ github.ref == 'refs/heads/main' && (inputs.group || 'all') == 'all' }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: black-box-group-android
+          path: testing/e2e/.artifacts/groups/android/mobile
+
+      - name: Join the reports
+        id: join
+        env:
+          ANDROID_RESULT: ${{ github.ref == 'refs/heads/main' && (inputs.group || 'all') == 'all' && needs.android.result || '' }}
+        run: |
+          # shellcheck disable=SC2086 # one argument for each group
+          node scripts/ci/black-box-results.mjs $BLACK_BOX_GROUPS
+
+      - name: Show the results of a run that is not reported
+        if: ${{ always() && (github.ref != 'refs/heads/main' || (inputs.group || 'all') != 'all') }}
+        run: cat testing/e2e/.artifacts/web/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the joined report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: black-box-results
+          path: testing/e2e/.artifacts/web
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 7
+
+      # Without a previous report the summary has no comparison.
+      - name: Get the report of the previous full run on main
+        if: ${{ always() && github.ref == 'refs/heads/main' && (inputs.group || 'all') == 'all' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .black-box-report
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=black-box-report&per_page=100" \
+            --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"main\") | select(.workflow_run.id < $GITHUB_RUN_ID)] | sort_by(.workflow_run.id) | last | .workflow_run.id // empty")
+          if [ -n "$previous" ]; then
+            gh run download "$previous" --name black-box-report --dir .black-box-report-previous
+            mv .black-box-report-previous/current.json .black-box-report/previous.json
+          fi
+
+      - name: Write the summary and send the scheduled notification
+        if: ${{ always() && github.ref == 'refs/heads/main' && (inputs.group || 'all') == 'all' }}
+        env:
+          BLACK_BOX_OUTCOME: ${{ steps.join.outcome }}
+          BLACK_BOX_SHA: ${{ github.sha }}
+          BLACK_BOX_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BLACK_BOX_REPORT_PATH: testing/e2e/.artifacts/web/summary.md
+          BLACK_BOX_WEBHOOK_URL: ${{ github.event_name == 'schedule' && secrets.BLACK_BOX_WEBHOOK_URL || '' }}
+        run: node scripts/black-box-report.ts
+
+      - name: Keep this report for the next full run
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (inputs.group || 'all') == 'all' && hashFiles('.black-box-report/current.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: black-box-report
+          path: .black-box-report/current.json
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 30
+
+  notify:
+    # Keeps one open issue while full runs on `main` fail, and closes it when
+    # they pass.
+    name: Update black box failure issue
+    needs: results
+    if: ${{ always() && github.ref == 'refs/heads/main' && (inputs.group || 'all') == 'all' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the notification script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts
+
+      - name: Set up the pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download the joined report
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: black-box-results
+          path: testing/e2e/.artifacts/web
+
+      - name: Sync the failure tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLACK_BOX_OUTCOME: ${{ needs.results.outputs.suite || needs.results.result }}
+          BLACK_BOX_SHA: ${{ github.sha }}
+          BLACK_BOX_RUN_ID: ${{ github.run_id }}
+          BLACK_BOX_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BLACK_BOX_REPORT_PATH: testing/e2e/.artifacts/web/summary.md
+        run: node scripts/black-box-failure-issue.ts

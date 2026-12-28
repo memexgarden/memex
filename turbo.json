@@ -1,0 +1,60 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "globalDependencies": [
+    ".nvmrc",
+    "pnpm-workspace.yaml",
+    "tsconfig.json",
+    "client/touchpoints/mobile/expo-env.d.ts",
+    "patches/**",
+    "client/src/features/icons/services/generated-icons.ts",
+    "client/touchpoints/extension/generated-static-sync-token.ts",
+    "common/dist/**/*.d.ts",
+    "server/dist/**/*.d.ts",
+    "testing/**/*.mutated.e2e.ts",
+    "client/**/*.mutated.spec.ts"
+  ],
+  "globalPassThroughEnv": [
+    "DEV_SLOT_*",
+    "DEV_LOCAL_WORKERS",
+    "RIPSAW_*",
+    "GOMAXPROCS",
+    "RAYON_NUM_THREADS",
+    "UV_THREADPOOL_SIZE",
+    "MEMEX_FULL_CHECK_CONFIRMED"
+  ],
+  "tasks": {
+    "//#check:common": {
+      "outputs": []
+    },
+    "//#check:common:tests": {
+      "outputs": []
+    },
+    "//#check:script-types": {
+      "outputs": []
+    },
+    "//#check:lint-rules": {
+      "outputs": []
+    },
+    "//#check:project-lint": {
+      "outputs": []
+    },
+    "//#check:ext:tests": {
+      "outputs": []
+    },
+    "//#check:backend:tests": {
+      "outputs": []
+    },
+    "//#check:mobile:tests": {
+      "outputs": []
+    },
+    "//#check:build-config": {
+      "outputs": []
+    },
+    "//#check:ui-e2e": {
+      "outputs": []
+    },
+    "//#check:sdk": {
+      "outputs": []
+    }
+  }
+}

@@ -1,0 +1,41 @@
+import type { UIServicesDeps } from "@/features/core/live/services/content-script/types";
+import type { ShortcutBindingOptions, ShortcutTriggerEvent } from "../types";
+import { KeyboardShortcutsService } from "./keyboard-shortcuts-service";
+import type { KeyboardShortcut } from "@app/common/features/users/types";
+import { createAppRuntimeConfig } from "@/features/core/live/create-app-runtime-config";
+
+function buildKeyboardShortcutsTestServiceDeps(): UIServicesDeps {
+  return {
+    window,
+    document,
+    runtimeConfig: createAppRuntimeConfig(),
+    webExtAPIs: {} as typeof chrome,
+    bgModules: {} as UIServicesDeps["bgModules"],
+    getServices: () => {
+      throw new Error(
+        "KeyboardShortcutsTestService default deps do not provide services",
+      );
+    },
+  };
+}
+
+export class KeyboardShortcutsTestService extends KeyboardShortcutsService {
+  constructor(deps: UIServicesDeps = buildKeyboardShortcutsTestServiceDeps()) {
+    super(deps);
+  }
+
+  async initialize(): Promise<void> {}
+
+  async cleanup(): Promise<void> {}
+
+  bindShortcut(
+    _shortcut: KeyboardShortcut,
+    _onShortcutTriggered?: (event?: ShortcutTriggerEvent) => void,
+    _options?: ShortcutBindingOptions,
+  ): void {}
+
+  unbindShortcut(
+    _shortcut: KeyboardShortcut,
+    _options?: ShortcutBindingOptions,
+  ): void {}
+}

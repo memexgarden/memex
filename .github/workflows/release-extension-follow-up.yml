@@ -1,0 +1,56 @@
+name: Release extension after review
+
+# release-extension.yml starts this when Chrome still reviews an earlier
+# version. It runs outside the release queue, so other releases do not wait.
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+# A newer run replaces the waiting one and gets the full time limit again.
+concurrency:
+  group: release-extension-follow-up
+  cancel-in-progress: true
+
+jobs:
+  follow-up:
+    name: Wait for the review, then release
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 350
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node, pnpm, and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-cache: "false"
+
+      - name: Wait until Chrome reviews no version
+        id: review
+        env:
+          CHROME_WEB_STORE_EXTENSION_ID: ${{ secrets.CHROME_WEB_STORE_EXTENSION_ID || vars.CHROME_WEB_STORE_EXTENSION_ID }}
+          CHROME_WEB_STORE_PUBLISHER_ID: ${{ secrets.CHROME_WEB_STORE_PUBLISHER_ID || vars.CHROME_WEB_STORE_PUBLISHER_ID }}
+          CHROME_WEB_STORE_API_VERSION: ${{ vars.CHROME_WEB_STORE_API_VERSION }}
+          CHROME_WEB_STORE_CLIENT_ID: ${{ secrets.CHROME_WEB_STORE_CLIENT_ID }}
+          CHROME_WEB_STORE_CLIENT_SECRET: ${{ secrets.CHROME_WEB_STORE_CLIENT_SECRET }}
+          CHROME_WEB_STORE_REFRESH_TOKEN: ${{ secrets.CHROME_WEB_STORE_REFRESH_TOKEN }}
+        run: pnpm run deploy:ext:chrome --wait-for-review
+
+      - name: Release main, or keep waiting in a new run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVIEW_ENDED: ${{ steps.review.outputs.review_ended }}
+        run: |
+          if [ "$REVIEW_ENDED" = "true" ]; then
+            gh workflow run release.yml --ref main
+          else
+            gh workflow run release-extension-follow-up.yml --ref main
+          fi

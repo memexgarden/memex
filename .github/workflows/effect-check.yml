@@ -1,0 +1,45 @@
+name: Draft checks
+
+# Only ci.yml can supply the full Draft CI evidence for shipping.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: effect-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-effect:
+    name: Effect check
+    if: ${{ github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'remote-babysit') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node, pnpm, and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-cache: "false"
+
+      - name: Check Effect use in async work
+        run: pnpm run check:effect
+
+      - name: Check migration order and formatting
+        run: |
+          pnpm run check:migrations
+          pnpm run check:format
+
+      - name: Validate source files changed in this revision
+        env:
+          DRAFT_PREVIOUS_HEAD: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
+          DRAFT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/draft-checks.ts

@@ -1,0 +1,26 @@
+{
+  "provenance": {
+    "source": "https://en.wikipedia.org/w/index.php?oldid=1392992413",
+    "provider": "en.wikipedia.org",
+    "capturedAt": "2026-12-27T14:41:51.085Z",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://en.wikipedia.org/wiki/Golgi_apparatus",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-language": "en",
+      "content-type": "text/html; charset=UTF-8",
+      "last-modified": "Thu, 24 Dec 2026 09:29:05 GMT"
+    },
+    "gzipBodyFile": "en.wikipedia.org-Golgi_apparatus.html.gz"
+  }
+}

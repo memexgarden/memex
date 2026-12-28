@@ -1,0 +1,230 @@
+import { Logic } from "@app/common/features/core/logic/logic";
+import type { ReferenceNodeViewEditor } from "../utils/reference-node-view";
+import type {
+  ContentEntity,
+  ImageContentEntity,
+  SelectorEntity,
+  TweetContentEntity,
+} from "@app/common/features/page-interactions/types";
+import { isVideoTranscriptSelectorEntity } from "@app/common/features/page-interactions/types";
+import { extractTwitterVideoMediaEntries } from "@app/common/features/core/utils/social-media/twitter-media";
+import { mediaEntryHasTranscript } from "@app/common/features/content-bodies/types";
+import type { ExtUIContextType } from "@/features/core/live/ui/types";
+import type { MemexContentEntityResolver } from "@/features/core/utils/content-entity-resolver";
+import type { MemexEditorContextValue, ReferenceMouseEvent } from "./contexts";
+import { buildYoutubeVideoUrl } from "../utils/youtube-screenshot-recovery";
+import {
+  buildInlineYoutubeEmbedUrl,
+  getCanonicalImageId,
+  resolveContentEntityByAnyId,
+  seekTranscriptReference,
+  type ReferenceMediaNavigation,
+} from "./reference-navigation";
+import { ImageReferencePillPlugin } from "./image-reference-pill-plugin";
+import { retryYoutubeScreenshotEffect } from "./youtube-screenshot-retry";
+
+export interface YoutubeReferencePillInputs {
+  editor: ReferenceNodeViewEditor;
+  nodeAttrs: Record<string, unknown>;
+  // oxlint-disable-next-line typescript/no-explicit-any
+  resolvedData: any;
+  contentId: unknown;
+  imageLookupId: string | undefined;
+  youtubeId: string | undefined;
+  startTime: unknown;
+  endTime: unknown;
+  contentEntity: SelectorEntity | null;
+  targetEntity: ContentEntity | null | undefined;
+  currentContentId: string | null | undefined;
+  usesInlineYoutubeEmbedPresentation: boolean;
+  canRetryScreenshotOnCurrentPage: boolean;
+  editorContext: MemexEditorContextValue["editorContext"];
+  onReferenceActivate: MemexEditorContextValue["onReferenceActivate"];
+  contentEntityResolver: MemexContentEntityResolver;
+  navigation: ReferenceMediaNavigation;
+  services: ExtUIContextType["services"];
+  bgModules: ExtUIContextType["bgModules"];
+  getUserId: () => string | undefined;
+}
+
+export class YoutubeReferencePillLogic extends Logic<
+  { initialInputs: YoutubeReferencePillInputs },
+  object,
+  never,
+  { image: ImageReferencePillPlugin }
+> {
+  constructor(deps: { initialInputs: YoutubeReferencePillInputs }) {
+    super({
+      deps,
+      initialState: {},
+      plugins: { image: (deps) => new ImageReferencePillPlugin(deps) },
+    });
+  }
+
+  openSourceVideo = async (event: ReferenceMouseEvent): Promise<void> => {
+    const { youtubeId, startTime, navigation } = this.currentInputs;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!youtubeId) {
+      return;
+    }
+    try {
+      const openedWindow = window.open(
+        buildYoutubeVideoUrl({
+          youtubeId,
+          startTime: startTime == null ? undefined : Number(startTime),
+        }),
+        "_blank",
+        "noopener,noreferrer",
+      );
+      if (!openedWindow) {
+        throw new Error("Popup blocked while opening source video");
+      }
+    } catch (error) {
+      navigation.events.emitDetached({
+        type: "showError",
+        errorCategory: "red",
+        message:
+          "Error opening source video: " +
+          (error instanceof Error ? error.message : String(error)),
+      });
+    }
+  };
+
+  retryScreenshot = async (event: ReferenceMouseEvent): Promise<void> => {
+    const {
+      canRetryScreenshotOnCurrentPage,
+      imageLookupId,
+      startTime,
+      contentEntityResolver,
+      navigation,
+      services,
+      bgModules,
+      getUserId,
+    } = this.currentInputs;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!canRetryScreenshotOnCurrentPage) {
+      await this.openSourceVideo(event);
+      return;
+    }
+    const cachedEntity = resolveContentEntityByAnyId<ImageContentEntity>(
+      contentEntityResolver.getContentEntitiesById(),
+      imageLookupId,
+    );
+    const resolvedImageId = getCanonicalImageId(cachedEntity, imageLookupId);
+    const uploadFileName = cachedEntity?.id ?? imageLookupId;
+    const screenshotTime = startTime == null ? undefined : Number(startTime);
+    if (!resolvedImageId) {
+      return;
+    }
+    await this.plugins.image.runScreenshotRetry(() =>
+      retryYoutubeScreenshotEffect({
+        deps: { services, bgModules, events: navigation.events, getUserId },
+        image: this.plugins.image,
+        imageId: resolvedImageId,
+        fileName: uploadFileName,
+        screenshotTime,
+      }),
+    );
+  };
+
+  seekToTime = async (
+    event: ReferenceMouseEvent,
+    seekTime: unknown,
+  ): Promise<void> => {
+    const {
+      editor,
+      nodeAttrs,
+      resolvedData,
+      contentId,
+      youtubeId,
+      endTime,
+      contentEntity,
+      targetEntity,
+      currentContentId,
+      usesInlineYoutubeEmbedPresentation,
+      editorContext,
+      onReferenceActivate,
+      navigation,
+      services,
+      bgModules,
+    } = this.currentInputs;
+    const tweetVideoEntries =
+      contentEntity != null &&
+      isVideoTranscriptSelectorEntity(contentEntity) &&
+      targetEntity?.type === "twitter"
+        ? extractTwitterVideoMediaEntries(
+            (targetEntity as TweetContentEntity).media,
+          )
+        : [];
+    const videoPosterUrl =
+      tweetVideoEntries
+        .find(
+          (video) =>
+            video.thumbnail?.original_url?.trim() &&
+            mediaEntryHasTranscript(video),
+        )
+        ?.thumbnail?.original_url?.trim() ??
+      tweetVideoEntries
+        .find((video) => video.thumbnail?.original_url?.trim())
+        ?.thumbnail?.original_url?.trim();
+    event.preventDefault();
+    event.stopPropagation();
+    if (seekTime === null || seekTime === undefined) {
+      return;
+    }
+    const nextStartTime = Number(seekTime);
+    if (!Number.isFinite(nextStartTime)) {
+      return;
+    }
+    const inlineYoutubePlayer =
+      this.plugins.image.inlineYoutubeIframeRef.current ??
+      editor.view.dom?.querySelector<HTMLIFrameElement>(
+        'iframe[data-memex-inline-youtube-player="true"]',
+      );
+    if (
+      usesInlineYoutubeEmbedPresentation &&
+      youtubeId != null &&
+      inlineYoutubePlayer != null
+    ) {
+      inlineYoutubePlayer.src = buildInlineYoutubeEmbedUrl({
+        youtubeId,
+        startTime: nextStartTime,
+        autoplay: true,
+      });
+      return;
+    }
+    const nextEndTime = Number(endTime);
+    const handledByHost = onReferenceActivate?.({
+      event,
+      contentId: typeof contentId === "string" ? contentId : null,
+      targetContentId: contentEntity?.target_id ?? null,
+      referenceType:
+        typeof resolvedData?.referenceType === "string"
+          ? resolvedData.referenceType
+          : null,
+      startTime: nextStartTime,
+      endTime: Number.isFinite(nextEndTime) ? nextEndTime : undefined,
+      attrs: {
+        ...nodeAttrs,
+        ...resolvedData,
+      },
+    });
+    if (handledByHost === true) {
+      return;
+    }
+    await seekTranscriptReference({
+      reportContext: "reference-pill-seek-transcript",
+      startTime: nextStartTime,
+      youtubeId,
+      videoPosterUrl,
+      currentContentId,
+      targetContentId: contentEntity?.target_id,
+      editorContext,
+      navigation,
+      services,
+      bgModules,
+    });
+  };
+}

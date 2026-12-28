@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "source": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Age",
+    "provider": "developer.mozilla.org",
+    "capturedAt": "2026-12-27T18:10:39.391Z",
+    "license": "https://creativecommons.org/licenses/by-sa/2.5/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Age",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html",
+      "last-modified": "Fri, 18 Dec 2026 00:46:24 GMT"
+    },
+    "gzipBodyFile": "developer.mozilla.org-647d951b4eaf9c52aa4e.html.gz"
+  }
+}

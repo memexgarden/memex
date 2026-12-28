@@ -1,0 +1,73 @@
+import {
+  Menu,
+  MenuPopup,
+  MenuItem,
+  MenuShortcut,
+} from "@/features/core/ui/components/responsive-menu";
+import { useResponsiveOverlay } from "@/features/core/ui/components/responsive-menu/surface";
+import { useLogic } from "@/features/core/logic/use-logic";
+import { OVERLAY_Z_INDEX } from "@/features/core/utils/overlay-stack";
+import { formatSecondsToHHMMSS } from "@app/common/features/core/utils/format-time";
+import { useUIContext } from "@/features/core/live/ui/context-provider";
+import { VideoActionMenuLogic } from "./logic";
+import { AudioLinesIcon, ClockIcon, ScrollTextIcon } from "@/features/icons/ui";
+
+export const VideoActionMenu = () => {
+  const { events, shadowRoot } = useUIContext();
+  const { logic, state } = useLogic({
+    LogicClass: VideoActionMenuLogic,
+    deps: { events },
+  });
+  const { request } = state;
+
+  const overlay = useResponsiveOverlay({
+    kind: "menu",
+    isOpen: request != null && request.targetElement.isConnected,
+    targetRef: request?.targetElement,
+    onClose: logic.close,
+    placement: request?.placement,
+    portalContainer: shadowRoot,
+    zIndex: OVERLAY_Z_INDEX,
+  });
+  if (!request || !request.targetElement.isConnected) {
+    return null;
+  }
+
+  return (
+    <Menu {...overlay.rootProps} modal={false}>
+      <MenuPopup
+        anchor={request.targetElement}
+        {...overlay.positionProps}
+        portalProps={overlay.portalProps}
+        {...overlay.popupProps}
+        {...overlay.focusProps}
+        {...overlay.menuPopupProps}
+        aria-label="Video actions"
+        className="w-max"
+      >
+        <MenuItem onClick={(event) => logic.ask(request, event)}>
+          <ScrollTextIcon className="shrink-0" />
+          Summarize
+        </MenuItem>
+        <MenuItem
+          disabled={request.startTime == null}
+          onClick={() => logic.addTimestampNote(request)}
+        >
+          <ClockIcon className="shrink-0" />
+          Add note
+          {request.startTime != null && (
+            <MenuShortcut>
+              {formatSecondsToHHMMSS(request.startTime)}
+            </MenuShortcut>
+          )}
+        </MenuItem>
+        {request.canShowTranscript && (
+          <MenuItem onClick={() => logic.showTranscript(request)}>
+            <AudioLinesIcon className="shrink-0" />
+            Transcript
+          </MenuItem>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+};

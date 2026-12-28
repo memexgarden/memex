@@ -1,0 +1,129 @@
+name: Release mobile native Android
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Merged main commit to release
+        type: string
+        required: true
+      targets:
+        description: "JSON object {targetId: hash} of native mobile targets to ship"
+        type: string
+        required: true
+      rehearsal:
+        description: Run every step up to the publish, then stop without releasing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  android:
+    name: Release Android (Google Play)
+    if: ${{ fromJSON(inputs.targets)['mobile-native-android'] != null }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      deployments: write
+    env:
+      TARGET_ID: mobile-native-android
+      TARGET_HASH: ${{ fromJSON(inputs.targets)['mobile-native-android'] }}
+      TARGET_SHA: ${{ inputs.sha }}
+      E2E_NS: mobile-ci
+      E2E_PORT_OFFSET: "7000"
+    steps:
+      - name: Validate required secrets
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          missing=()
+          for n in EXPO_TOKEN ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_SERVICE_ACCOUNT_JSON; do
+            [ -n "${!n}" ] || missing+=("$n")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required secret(s) for mobile-native-android: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Check out release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Run the Android suite
+        uses: ./.github/actions/android-e2e
+        with:
+          stripe-secret-key: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+          store-build: "true"
+
+      - name: Build signed production Android AAB on runner
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CI: "1"
+        run: bash client/touchpoints/mobile/fastlane/build-android-release.sh
+
+      - name: Set up Ruby and fastlane
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+          working-directory: client/touchpoints/mobile
+
+      - name: Check Google Play access
+        if: ${{ inputs.rehearsal }}
+        working-directory: client/touchpoints/mobile
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_HIDE_CHANGELOG: "1"
+        run: |
+          sa="$RUNNER_TEMP/google-play-service-account.json"
+          trap 'rm -f "$sa"' EXIT
+          printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON" > "$sa" && chmod 600 "$sa"
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH="$sa" bundle exec fastlane android check_access
+
+      - name: Upload AAB and submit to Google Play production track
+        if: ${{ !inputs.rehearsal }}
+        working-directory: client/touchpoints/mobile
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ANDROID_AAB_PATH: ${{ github.workspace }}/dist/client/mobile/memex-production.aab
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_HIDE_CHANGELOG: "1"
+        run: |
+          sa="$RUNNER_TEMP/google-play-service-account.json"
+          trap 'rm -f "$sa"' EXIT
+          printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON" > "$sa" && chmod 600 "$sa"
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH="$sa" bundle exec fastlane android release
+
+      - name: Record shipped Android target in release ledger
+        if: ${{ !inputs.rehearsal }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/deploy/release/ledger.mjs record --target "$TARGET_ID" --hash "$TARGET_HASH" --sha "$TARGET_SHA"
+
+      - name: Record the bundle for over-the-air updates
+        if: ${{ !inputs.rehearsal && fromJSON(inputs.targets)['mobile-ota-android'] != null }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          OTA_HASH: ${{ fromJSON(inputs.targets)['mobile-ota-android'] }}
+        run: node scripts/deploy/release/ledger.mjs record --target mobile-ota-android --hash "$OTA_HASH" --sha "$TARGET_SHA"

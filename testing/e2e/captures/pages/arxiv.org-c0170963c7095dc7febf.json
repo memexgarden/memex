@@ -1,0 +1,26 @@
+{
+  "provenance": {
+    "source": "https://arxiv.org/pdf/2302.13971",
+    "provider": "arxiv.org",
+    "capturedAt": "2026-12-27T17:38:32.248Z",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://arxiv.org/pdf/2302.13971",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "application/pdf",
+      "last-modified": "Sat, 04 Mar 2023 01:07:17 GMT"
+    },
+    "gzipBodyFile": "arxiv.org-c0170963c7095dc7febf.pdf.gz"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "provenance": {
+    "source": "https://react.dev/_next/static/4SPreg_r62ImUyLzo0pcc/_buildManifest.js",
+    "provider": "react.dev",
+    "capturedAt": "2026-12-27T17:38:36.296Z",
+    "license": "https://opensource.org/license/mit",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://react.dev/_next/static/4SPreg_r62ImUyLzo0pcc/_buildManifest.js",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "application/javascript; charset=utf-8",
+      "last-modified": "Fri, 25 Dec 2026 05:01:47 GMT"
+    },
+    "gzipBodyFile": "react.dev-b0d746b9acb2fd659602.js.gz"
+  }
+}

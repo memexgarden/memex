@@ -1,0 +1,503 @@
+import { expect, it, onTestFinished, vi } from "vitest";
+import { getContentIdForUrl } from "@app/common/features/core/utils/content/content-entity-utils";
+import { setupHeldStatusRead } from "@/features/core/tests/test-held-standby-status";
+import { buildSavedPage } from "@/features/global-ui-state/ui/test-fixtures/shared-read-app";
+import type { RegisteredModule } from "@/features/web-extension-rpc/types";
+import { WebExtensionRpcTransport } from "@/features/web-extension-rpc/utils/transports/web-extension";
+import { AUTO_MODE_STORAGE_KEY } from "../../storage/auto-mode-storage";
+import {
+  ALT,
+  PAGE_URL,
+  pressKeys,
+  S,
+  selectText,
+  setupStandby,
+} from "./test-in-page-standby";
+
+type SetupOptions = NonNullable<Parameters<typeof setupStandby>[0]>;
+
+const { signal } = new AbortController();
+
+const isUnsavedShown = (logic: { state: { isPageUnsaved: boolean } }) =>
+  vi.waitFor(() => expect(logic.state.isPageUnsaved).toBe(true));
+
+it("loads nothing on a page that is not saved until somebody uses Memex", async () => {
+  const { logic, starts, userId } = await setupStandby();
+  await isUnsavedShown(logic);
+  await vi.waitFor(() =>
+    expect(logic.state.settings).toMatchObject({
+      userId,
+      trigger: { position: "bottom", size: "medium" },
+      opensOnSelection: true,
+    }),
+  );
+  window.dispatchEvent(new Event("focus"));
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(starts).toHaveLength(0);
+});
+
+it("loads the UI at once on a saved page and hands over the status that it read", async () => {
+  const { countStatusReads, logic, starts, userId } = await setupStandby({
+    prepare: (app) => app.savePage(PAGE_URL),
+  });
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+  expect(logic.state).toMatchObject({
+    isPageUnsaved: false,
+    isPersonWaiting: false,
+  });
+  const { takePageStatus } = starts[0].handoff;
+  const page = { userId, externalId: getContentIdForUrl(PAGE_URL), signal };
+  expect(await takePageStatus(page)).toMatchObject({
+    page: { external_id: page.externalId },
+    unsaved: false,
+    noteCount: 1,
+  });
+  // The UI reads the status itself from then on.
+  expect(await takePageStatus(page)).toBeUndefined();
+  expect(countStatusReads()).toBe(1);
+});
+
+async function holdStartupReads() {
+  const plan = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<{
+    reached: Promise<unknown>;
+    release(): void;
+    fail(reason: unknown): void;
+  }>();
+  const standby = await setupStandby({
+    prepare: async (app) => {
+      await app.savePage(PAGE_URL);
+      // Finish the first account announcement before the standby subscribes.
+      await app.modules.auth.getCurrentUser(false, { refreshIfStale: true });
+      const storage = app.services.localStorage;
+      const get = storage.getItem.bind(storage);
+      storage.getItem = async (key) => {
+        if (key === AUTO_MODE_STORAGE_KEY) await plan.promise;
+        return get(key);
+      };
+      held.resolve(app.holdNext("get_personal_page_status"));
+    },
+  });
+  const status = await held.promise;
+  await status.reached;
+  return {
+    ...standby,
+    release() {
+      plan.resolve();
+      status.release();
+    },
+    fail() {
+      plan.resolve();
+      status.fail(new Error("The first account's page read failed"));
+    },
+  };
+}
+
+it("keeps the first status read when startup announces the same account", async () => {
+  const app = await holdStartupReads();
+  await app.signIn();
+  app.release();
+  await vi.waitFor(() => expect(app.starts).toHaveLength(1));
+  expect(app.countStatusReads()).toBe(1);
+});
+
+it("discards the first account's saved page after a sign-out during startup", async () => {
+  const app = await holdStartupReads();
+  await app.signOut();
+  app.release();
+  await isUnsavedShown(app.logic);
+  expect(app.logic.state.settings).toBeNull();
+  expect(app.starts).toHaveLength(0);
+});
+
+it("reads again if startup announces a different account", async () => {
+  const app = await holdStartupReads();
+  await app.switchTo(app.second);
+  await app.modules.auth.events.emit({
+    type: "authStateChanged",
+    user: app.secondUser,
+    hasAuthSession: true,
+  });
+  app.release();
+  await isUnsavedShown(app.logic);
+  expect(app.starts).toHaveLength(0);
+  expect(app.countStatusReads()).toBe(2);
+});
+
+it.each(["same", "different"])(
+  "only hands a failed startup read to the account that started it (%s account)",
+  async (account) => {
+    const app = await holdStartupReads();
+    const user = account === "same" ? app.firstUser : app.secondUser;
+    if (account === "different") await app.switchTo(app.second);
+    await app.modules.auth.events.emit({
+      type: "authStateChanged",
+      user,
+      hasAuthSession: true,
+    });
+    app.fail();
+    await vi.waitFor(() => expect(app.starts).toHaveLength(1));
+    const status = app.starts[0].handoff.takePageStatus({
+      userId: user.id,
+      externalId: getContentIdForUrl(PAGE_URL),
+      signal,
+    });
+    if (account === "same") {
+      await expect(status).rejects.toMatchObject({
+        message: expect.stringContaining(
+          "The first account's page read failed",
+        ),
+      });
+    } else {
+      await expect(status).resolves.toBeUndefined();
+    }
+  },
+);
+
+it("hands over a status that arrives after the standby stopped for the UI", async () => {
+  const { logic, release, showUi, starts, userId } =
+    await setupHeldStatusRead();
+  const status = starts[0].handoff.takePageStatus({
+    userId,
+    externalId: getContentIdForUrl(PAGE_URL),
+    signal,
+  });
+  showUi();
+  // The start script does this once the UI is ready.
+  await logic.cleanup();
+  release();
+  expect(await status).toMatchObject({ unsaved: false, noteCount: 1 });
+});
+
+it("does not hand over the status of another account", async () => {
+  const { secondUser, starts } = await setupStandby({
+    prepare: (app) => app.savePage(PAGE_URL),
+  });
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+  expect(
+    await starts[0].handoff.takePageStatus({
+      userId: secondUser.id,
+      externalId: getContentIdForUrl(PAGE_URL),
+      signal,
+    }),
+  ).toBeUndefined();
+});
+
+it.each<[string, SetupOptions["prepare"]]>([
+  [
+    "the plan says so",
+    ({ services }) =>
+      services.localStorage.setItem(AUTO_MODE_STORAGE_KEY, "true"),
+  ],
+  [
+    "the plan cannot be read",
+    ({ services }) => {
+      services.localStorage.getItem = () =>
+        Promise.reject(new Error("The browser storage does not answer"));
+    },
+  ],
+  [
+    "the status cannot be read",
+    ({ failRequests }) => failRequests("get_personal_page_status"),
+  ],
+])("loads the UI when %s", async (_reason, prepare) => {
+  const { starts } = await setupStandby({ prepare });
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+});
+
+it("saves with the first shortcut, once", async () => {
+  const { logic, received, showUi, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  pressKeys(ALT, S);
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+  expect(logic.state.isPersonWaiting).toBe(true);
+  showUi();
+  expect(
+    received.filter((event) => event.type === "shortcutTriggered"),
+  ).toMatchObject([{ shortcutId: "savePage" }]);
+  pressKeys(ALT, S);
+  expect(
+    received.filter((event) => event.type === "shortcutTriggered"),
+  ).toHaveLength(1);
+});
+
+it.each([
+  ["page", "/wiki/Memex"],
+  ["query, as of the next video", "?v=next-video"],
+])("does not run a shortcut on the next %s", async (_part, address) => {
+  const { logic, received, showUi, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  pressKeys(ALT, S);
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+  window.history.pushState(null, "", address);
+  showUi();
+  expect(
+    received.filter((event) => event.type === "shortcutTriggered"),
+  ).toEqual([]);
+});
+
+it("loads the UI once for a selection that grew, and leaves the text to the tooltip", async () => {
+  const { logic, received, showUi, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  selectText("Hypertext is text displayed on a computer display");
+  document.dispatchEvent(new Event("selectionchange"));
+  document.dispatchEvent(new Event("mouseup"));
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+  expect(logic.state.noticePlace).toBeInstanceOf(DOMRect);
+  showUi();
+  expect(received).toEqual([]);
+});
+
+it("ignores a selection when the tooltip is off", async () => {
+  const { logic, starts } = await setupStandby({
+    prepare: ({ changeInPageUi }) =>
+      changeInPageUi("highlightTooltip", { config: { enabled: false } }),
+  });
+  await isUnsavedShown(logic);
+  await vi.waitFor(() =>
+    expect(logic.state.settings?.opensOnSelection).toBe(false),
+  );
+  selectText("Hypertext");
+  document.dispatchEvent(new Event("mouseup"));
+  expect(starts).toHaveLength(0);
+});
+
+it("opens the ribbon for a click, but not when the pointer only passed", async () => {
+  const { logic, received, showUi, trigger } = await setupStandby();
+  await isUnsavedShown(logic);
+  logic.openActions({ byPointer: true });
+  trigger.isPointerThere.mockReturnValue(false);
+  logic.openActions();
+  showUi();
+  expect(received).toEqual([{ type: "sidebarOpen", mode: "ribbon" }]);
+});
+
+it("answers a call of the background with the UI that the call loads", async () => {
+  const { logic, starts, callPage, showUi } = await setupStandby();
+  await isUnsavedShown(logic);
+  const answer = callPage("ui", "openSidebar", ["notes"]);
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+  const openSidebar = vi.fn(async () => "opened");
+  // As the in-page UI does it when it starts.
+  const uiTransport = new WebExtensionRpcTransport({
+    runtimeEvents: starts[0].handoff.runtimeEvents,
+  });
+  onTestFinished(() => uiTransport.destroy());
+  uiTransport.register("ui", {
+    openSidebar,
+  } as unknown as RegisteredModule);
+  expect(openSidebar).not.toHaveBeenCalled();
+  showUi();
+  expect(await answer).toBe("opened");
+  expect(openSidebar).toHaveBeenCalledExactlyOnceWith("notes");
+});
+
+it("ignores a late UI handoff from before the standby restarted", async () => {
+  const { logic, starts, showUi, received } = await setupStandby();
+  await isUnsavedShown(logic);
+  logic.prepareUi();
+  await logic.cleanup();
+  await logic.initialize();
+  logic.openActions();
+  expect(starts).toHaveLength(2);
+
+  showUi(starts[0]);
+  expect(logic.state.isUiReady).toBe(false);
+  expect(received).toEqual([]);
+
+  showUi(starts[1]);
+  expect(logic.state.isUiReady).toBe(true);
+  expect(received).toEqual([{ type: "sidebarOpen", mode: "ribbon" }]);
+});
+
+it("keeps the first action through a failed load, and runs it after the retry", async () => {
+  const { logic, received, showUi, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  logic.openActions();
+  starts[0].fail(new Error("Failed to fetch dynamically imported module"));
+  await vi.waitFor(() => expect(logic.state.loadUiState).toBe("error"));
+  expect(received).toEqual([]);
+  logic.retry();
+  expect(starts).toHaveLength(2);
+  showUi();
+  expect(received).toEqual([{ type: "sidebarOpen", mode: "ribbon" }]);
+});
+
+it("opens the actions after the retry of a hover, which the pointer left for the notice", async () => {
+  const { logic, received, showUi, starts, trigger } = await setupStandby();
+  await isUnsavedShown(logic);
+  trigger.isPointerThere.mockReturnValue(false);
+  const hoverAndFail = async () => {
+    logic.openActions({ byPointer: true });
+    starts.at(-1)?.fail(new Error("Failed to fetch the module"));
+    await vi.waitFor(() => expect(logic.state.loadUiState).toBe("error"));
+  };
+  await hoverAndFail();
+  logic.closeNotice();
+  await hoverAndFail();
+  logic.retry();
+  // Not in the button, which hides without the pointer.
+  expect(logic.state.noticePlace).toBe("corner");
+  showUi();
+  expect(received).toEqual([{ type: "sidebarOpen", mode: "ribbon" }]);
+});
+
+it("does not open the actions for a pointer that only passes the button after the retry", async () => {
+  const { logic, received, showUi, starts, trigger } = await setupStandby();
+  await isUnsavedShown(logic);
+  logic.prepareUi();
+  starts[0].fail(new Error("Failed to fetch the module"));
+  await vi.waitFor(() => expect(logic.state.loadUiState).toBe("error"));
+  logic.retry();
+  trigger.isPointerThere.mockReturnValue(false);
+  logic.openActions({ byPointer: true });
+  showUi();
+  expect(received).toEqual([]);
+});
+
+it.each(["mouseup", "keyup"])(
+  "loads nothing for the %s that closes the error while the text is still selected",
+  async (type) => {
+    const { logic, starts } = await setupStandby();
+    await isUnsavedShown(logic);
+    selectText("Hypertext");
+    document.dispatchEvent(new Event("selectionchange"));
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    starts[0].fail(new Error("Failed to fetch the module"));
+    await vi.waitFor(() => expect(logic.state.loadUiState).toBe("error"));
+    // A mouse comes up before the click, and a key after it.
+    if (type === "mouseup") document.dispatchEvent(new Event(type));
+    logic.closeNotice();
+    if (type === "keyup") document.dispatchEvent(new Event(type));
+    // Longer than a selection rests before the UI loads.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(starts).toHaveLength(1);
+
+    selectText("Hypertext is text");
+    document.dispatchEvent(new Event("selectionchange"));
+    await vi.waitFor(() => expect(starts).toHaveLength(2));
+  },
+);
+
+it("starts no second load after a close while one runs, which would remove the standby", async () => {
+  const { logic, received, remove, showUi, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  await vi.waitFor(() => expect(logic.state.settings).not.toBeNull());
+  logic.prepareUi();
+  starts[0].fail(new Error("Failed to fetch the module"));
+  await vi.waitFor(() => expect(logic.state.loadUiState).toBe("error"));
+  selectText("Hypertext");
+  document.dispatchEvent(new Event("selectionchange"));
+  await vi.waitFor(() => expect(starts).toHaveLength(2));
+  logic.closeNotice();
+  logic.openActions();
+  expect(starts).toHaveLength(2);
+  showUi();
+  await vi.waitFor(() => expect(logic.state.loadUiState).toBe("success"));
+  expect(remove).not.toHaveBeenCalled();
+  expect(received).toEqual([{ type: "sidebarOpen", mode: "ribbon" }]);
+});
+
+it("shows the progress of a retry after a load that nobody waited for", async () => {
+  const { logic, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  logic.prepareUi();
+  starts[0].fail(new Error("Failed to fetch dynamically imported module"));
+  await vi.waitFor(() => expect(logic.state.loadUiState).toBe("error"));
+  expect(logic.state.isPersonWaiting).toBe(false);
+  logic.retry();
+  expect(logic.state).toMatchObject({
+    loadUiState: "running",
+    isPersonWaiting: true,
+  });
+});
+
+it("drops the first action when the person closes the error, and works again", async () => {
+  const { logic, received, showUi, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  logic.openActions();
+  starts[0].fail(new Error("Failed to fetch dynamically imported module"));
+  await vi.waitFor(() => expect(logic.state.loadUiState).toBe("error"));
+  logic.closeNotice();
+  expect(logic.state).toMatchObject({
+    loadUiState: "pristine",
+    isPersonWaiting: false,
+  });
+  pressKeys(ALT, S);
+  await vi.waitFor(() => expect(starts).toHaveLength(2));
+  showUi();
+  expect(
+    received.filter((event) => event.type !== "standbyInputReplayed"),
+  ).toMatchObject([{ type: "shortcutTriggered", shortcutId: "savePage" }]);
+});
+
+it("asks for a reload when an update replaced the extension", async () => {
+  const { disconnectExtension, logic, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  disconnectExtension();
+  logic.openActions();
+  expect(logic.state.isOutdated).toBe(true);
+  expect(starts).toHaveLength(0);
+});
+
+it("keeps the closed request for a reload closed when the address changes", async () => {
+  const { disconnectExtension, failRequests, logic } = await setupStandby();
+  await isUnsavedShown(logic);
+  disconnectExtension();
+  // Nobody answers a page whose extension was replaced.
+  failRequests("get_personal_page_status");
+  logic.openActions();
+  logic.closeNotice();
+  window.history.pushState(null, "", "#History");
+  window.dispatchEvent(new Event("hashchange"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(logic.state).toMatchObject({ isOutdated: false, isPageUnsaved: true });
+});
+
+it("checks each page of a single-page site", async () => {
+  const { logic, savePage, starts, callPage } = await setupStandby();
+  await isUnsavedShown(logic);
+  await savePage("https://en.wikipedia.org/wiki/Memex");
+  window.history.pushState(null, "", "/wiki/Memex");
+  await callPage("navigation", "handleUrlChanged", []);
+  expect(logic.state.isPageUnsaved).toBe(false);
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+});
+
+it("loads the UI when the page is saved from somewhere else", async () => {
+  const { logic, modules, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  const entityCreated = (url: string) =>
+    modules.pageInteractions.events.emit({
+      type: "entityCreated",
+      entity: buildSavedPage("page-1", getContentIdForUrl(url)),
+    });
+  await entityCreated("https://en.wikipedia.org/wiki/Memex");
+  expect(starts).toHaveLength(0);
+  await entityCreated(PAGE_URL);
+  expect(starts).toHaveLength(1);
+});
+
+it("stops shortcuts and the selection after a logout, and starts them after a sign-in", async () => {
+  const { logic, signIn, signOut, starts } = await setupStandby();
+  await isUnsavedShown(logic);
+  await signOut();
+  await vi.waitFor(() => expect(logic.state.settings).toBeNull());
+  pressKeys(ALT, S);
+  selectText("Hypertext");
+  document.dispatchEvent(new Event("mouseup"));
+  expect(starts).toHaveLength(0);
+
+  await signIn();
+  await vi.waitFor(() => expect(logic.state.settings).not.toBeNull());
+  pressKeys(ALT, S);
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+});
+
+it("leaves the page when the background wants to start it again", async () => {
+  const { logic, remove, callPage } = await setupStandby();
+  await isUnsavedShown(logic);
+  await callPage("lifecycle", "unload", [{ canReinject: true }]);
+  expect(remove).toHaveBeenCalledOnce();
+});

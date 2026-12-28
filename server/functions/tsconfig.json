@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "paths": {
+      "@app/common/*": ["../../common/src/*"],
+      "~/*": ["../src/*"],
+      "@shared/*": ["./_shared/*"]
+    }
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["_shared/compiled"]
+}

@@ -1,0 +1,7 @@
+{
+  "enrich-content": {
+    "source": "handlers/enrich-content.ts",
+    "handler": "enrichContent",
+    "options": "enrichContentOptions"
+  }
+}

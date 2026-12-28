@@ -1,0 +1,17 @@
+{
+  "connect-self-hosted-instance": {
+    "source": "handlers/connect-self-hosted-instance.ts",
+    "handler": "connectSelfHostedInstance",
+    "options": "connectSelfHostedInstanceOptions"
+  },
+  "prices": {
+    "source": "handlers/prices.ts",
+    "handler": "prices",
+    "options": "pricesOptions"
+  },
+  "self-hosted-services": {
+    "source": "handlers/self-hosted-services.ts",
+    "handler": "selfHostedServices",
+    "options": "selfHostedServicesOptions"
+  }
+}

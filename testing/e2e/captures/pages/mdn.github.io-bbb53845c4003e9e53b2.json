@@ -1,0 +1,26 @@
+{
+  "provenance": {
+    "source": "https://mdn.github.io/shared-assets/images/diagrams/http/overview/client-server-chain.svg",
+    "provider": "mdn.github.io",
+    "capturedAt": "2026-12-27T17:40:36.446Z",
+    "license": "https://creativecommons.org/licenses/by-sa/2.5/",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://mdn.github.io/shared-assets/images/diagrams/http/overview/client-server-chain.svg",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "image/svg+xml",
+      "last-modified": "Fri, 04 Dec 2026 16:42:48 GMT"
+    },
+    "gzipBodyFile": "mdn.github.io-bbb53845c4003e9e53b2.image.gz"
+  }
+}

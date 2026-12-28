@@ -1,0 +1,99 @@
+name: Prepare self-hosted candidate
+on:
+  workflow_call:
+    inputs:
+      prepared_hash:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: ${{ github.ref == 'refs/heads/main' && vars.MEMEX_SELF_HOSTED_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    outputs:
+      changed: ${{ steps.plan.outputs.self_hosted_has_targets }}
+      hash: ${{ steps.plan.outputs.hash }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+      - id: plan
+        env:
+          PREPARED_HASH: ${{ inputs.prepared_hash }}
+          MEMEX_SELF_HOSTED_ENABLED: "true"
+          MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
+          MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/deploy/release/target-hashes.mjs --ref "$GITHUB_SHA" > "$RUNNER_TEMP/hashes"
+          node scripts/deploy/release/ledger.mjs read > "$RUNNER_TEMP/ledger"
+          echo "hash=$(jq -r '.["self-hosted"]' "$RUNNER_TEMP/hashes")" >> "$GITHUB_OUTPUT"
+          echo "previous=$(jq 'has("self-hosted")' "$RUNNER_TEMP/ledger")" >> "$GITHUB_OUTPUT"
+          TAG=$(node scripts/deploy/release/native-candidate.mjs "$RUNNER_TEMP/hashes" "$RUNNER_TEMP/ledger")
+          if [ -n "$TAG" ]; then
+            export MEMEX_WAIT_FOR_CANDIDATE=true
+          fi
+          node scripts/deploy/release/plan.mjs --hashes-file "$RUNNER_TEMP/hashes" --ledger-file "$RUNNER_TEMP/ledger" --github-output "$GITHUB_OUTPUT"
+
+  self-hosted:
+    needs: plan
+    if: ${{ needs.plan.outputs.changed == 'true' && needs.plan.outputs.hash != inputs.prepared_hash }}
+    uses: ./.github/workflows/release-self-hosted.yml
+    with:
+      sha: ${{ github.sha }}
+      hash: ${{ needs.plan.outputs.hash }}
+      rehearsal: false
+      previous: ${{ needs.plan.outputs.previous == 'true' }}
+
+  publish-native:
+    needs: [plan, self-hosted]
+    if: ${{ needs.self-hosted.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-candidate
+      - name: Stage the signed prerelease for update tests without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.self-hosted.outputs.tag }}
+          REVISION: ${{ github.sha }}
+          DIGEST: ${{ needs.self-hosted.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "$DIGEST  bundle.tar.gz" | sha256sum --check
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release download "$TAG" --pattern bundle.tar.gz --dir existing
+            cmp bundle.tar.gz existing/bundle.tar.gz
+            gh release download "$TAG" --pattern release-manifest.json --dir existing
+            cmp release-manifest.json existing/release-manifest.json
+          else
+            gh release create "$TAG" bundle.tar.gz release-manifest.json --target "$REVISION" --prerelease --latest=false --title "$TAG" --notes "Signed Memex self-hosted Linux archive for $REVISION"
+          fi
+
+  promote:
+    needs: [plan, publish-native]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Request serialized publication on current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run release.yml --ref main -f prepared_hash="${{ needs.plan.outputs.hash }}"

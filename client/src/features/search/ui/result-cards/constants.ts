@@ -1,0 +1,18 @@
+export const RESULT_CARD_COLLAPSED_CONTENT_HEIGHT_PX = 150;
+export const ANNOTATION_RESULT_CARD_COLLAPSED_CONTENT_HEIGHT_PX = 150;
+export const ANNOTATION_REFERENCE_PREVIEW_HEIGHT_PX = 200;
+export const SHRUNK_TEXT_LINES_WITH_MEDIA = 3;
+export const SHRUNK_TEXT_LINES_WITHOUT_MEDIA = 8;
+export const GRID_RESULT_CARD_TAG_PILL_HEIGHT_PX = 24;
+export const MEDIA_SLOT_TOP_SPACING = "8px";
+export const QUOTED_TWEET_COLLAPSED_CARD_HEIGHT_PX = 150;
+export const SOCIAL_MEDIA_PREVIEW_ASPECT_RATIO_WIDTH = 16;
+export const SOCIAL_MEDIA_PREVIEW_ASPECT_RATIO_HEIGHT = 9;
+export const IMAGE_NATIVE_FULLSCREEN_TARGET_ATTRIBUTE =
+  "data-result-card-native-image-fullscreen";
+
+export type BookTitleSectionVisibility = "hover" | "always";
+
+/** Where the hover controls of a card always show, as the last two classes of their cluster say. */
+export const CONTROLS_SHOW_WITHOUT_HOVER_QUERY =
+  "(hover: none), (pointer: coarse)";

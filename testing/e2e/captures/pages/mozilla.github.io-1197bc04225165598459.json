@@ -1,0 +1,29 @@
+{
+  "provenance": {
+    "source": "https://mozilla.github.io/pdf.js/build/pdf.mjs",
+    "provider": "mozilla.github.io",
+    "capturedAt": "2026-12-27T17:38:38.942Z",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://mozilla.github.io/pdf.js/build/pdf.mjs",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "text/javascript; charset=utf-8",
+      "last-modified": "Sun, 27 Dec 2026 15:21:41 GMT"
+    },
+    "gzipBodyFile": "mozilla.github.io-1197bc04225165598459.js.gz"
+  }
+}

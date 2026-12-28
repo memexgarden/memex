@@ -1,0 +1,52 @@
+{
+  "agent-create-user": {
+    "source": "handlers/agent-create-user.ts",
+    "handler": "agentCreateUser",
+    "options": "agentCreateUserOptions"
+  },
+  "checkout": {
+    "source": "handlers/checkout.ts",
+    "handler": "checkout",
+    "options": "checkoutOptions"
+  },
+  "create-billing-portal": {
+    "source": "handlers/create-billing-portal.ts",
+    "handler": "createBillingPortal",
+    "options": "createBillingPortalOptions"
+  },
+  "get-available-plans": {
+    "source": "handlers/get-available-plans.ts",
+    "handler": "getAvailablePlans",
+    "options": "getAvailablePlansOptions"
+  },
+  "get-saved-card": {
+    "source": "handlers/get-saved-card.ts",
+    "handler": "getSavedCard",
+    "options": "getSavedCardOptions"
+  },
+  "open-checkout-link": {
+    "source": "handlers/open-checkout-link.ts",
+    "handler": "openCheckoutLink",
+    "options": "openCheckoutLinkOptions"
+  },
+  "restore-ios-purchase": {
+    "source": "handlers/restore-ios-purchase.ts",
+    "handler": "restoreIOSPurchase",
+    "options": "restoreIOSPurchaseOptions"
+  },
+  "revenuecat-webhook": {
+    "source": "handlers/revenuecat-webhook.ts",
+    "handler": "revenueCatWebhook",
+    "options": "revenueCatWebhookOptions"
+  },
+  "stripe-webhook": {
+    "source": "handlers/stripe-webhook.ts",
+    "handler": "stripeWebhook",
+    "options": "stripeWebhookOptions"
+  },
+  "sync-mobile-purchase": {
+    "source": "handlers/sync-mobile-purchase.ts",
+    "handler": "syncMobilePurchase",
+    "options": "syncMobilePurchaseOptions"
+  }
+}

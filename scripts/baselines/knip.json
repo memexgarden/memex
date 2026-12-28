@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "suppressions": {
+    ".agents/hooks/check-branch-is-current.ts": {
+      "files": {
+        ".agents/hooks/check-branch-is-current.ts": {}
+      }
+    },
+    ".agents/hooks/guard-template-owned-files.ts": {
+      "files": {
+        ".agents/hooks/guard-template-owned-files.ts": {}
+      }
+    },
+    "client/src/features/auth/utils/new-user-onboarding-url.ts": {
+      "exports": {
+        "getNewUserOnboardingUrl": {}
+      }
+    },
+    "client/src/features/core/live/setup-onboarding-offer.ts": {
+      "files": {
+        "client/src/features/core/live/setup-onboarding-offer.ts": {}
+      }
+    },
+    "client/src/features/core/ui/components/feature-flag/index.tsx": {
+      "exports": {
+        "FeatureFlagGate": {}
+      },
+      "types": {
+        "FeatureFlagGateProps": {}
+      }
+    },
+    "client/src/features/core/ui/error-fallbacks.tsx": {
+      "files": {
+        "client/src/features/core/ui/error-fallbacks.tsx": {}
+      }
+    },
+    "client/src/features/core/ui/keep-alive-outlet.tsx": {
+      "files": {
+        "client/src/features/core/ui/keep-alive-outlet.tsx": {}
+      }
+    },
+    "client/src/features/entitlements/logic/onboarding-offer-background-logic.ts": {
+      "files": {
+        "client/src/features/entitlements/logic/onboarding-offer-background-logic.ts": {}
+      }
+    },
+    "client/src/features/entitlements/storage/onboarding-offer-storage.ts": {
+      "files": {
+        "client/src/features/entitlements/storage/onboarding-offer-storage.ts": {}
+      }
+    },
+    "client/src/features/entitlements/types.ts": {
+      "types": {
+        "OnboardingOfferBackgroundRemoteInterface": {}
+      }
+    },
+    "client/src/features/entitlements/utils/onboarding-offer-remote-interface.ts": {
+      "types": {
+        "OnboardingOfferBackgroundRemoteInterface": {}
+      }
+    },
+    "client/src/features/entitlements/utils/onboarding-offer.ts": {
+      "exports": {
+        "ONBOARDING_OFFER_DURATION_MS": {},
+        "ONBOARDING_OFFER_STARTED_AT_STORAGE_KEY": {},
+        "ONBOARDING_OFFER_STICKY_TAB_STORAGE_KEY": {}
+      }
+    },
+    "client/src/features/self-hosting/ui/update-overlay/index.tsx": {
+      "files": {
+        "client/src/features/self-hosting/ui/update-overlay/index.tsx": {}
+      }
+    },
+    "client/src/features/self-hosting/ui/update-overlay/self-hosting-update-overlay-logic.ts": {
+      "files": {
+        "client/src/features/self-hosting/ui/update-overlay/self-hosting-update-overlay-logic.ts": {}
+      }
+    },
+    "client/src/features/user-data-migration/ui/banner.tsx": {
+      "files": {
+        "client/src/features/user-data-migration/ui/banner.tsx": {}
+      }
+    },
+    "client/touchpoints/mobile/babel.config.js": {
+      "unlisted": {
+        "@babel/plugin-transform-typescript": {},
+        "babel-preset-expo": {}
+      }
+    },
+    "client/touchpoints/mobile/package.json": {
+      "dependencies": {
+        "minisearch": {}
+      }
+    },
+    "common/src/features/core/utils/change-envelope.ts": {
+      "files": {
+        "common/src/features/core/utils/change-envelope.ts": {}
+      }
+    },
+    "scripts/dev/local-functions-env.mjs": {
+      "unlisted": {
+        "dotenv": {}
+      }
+    },
+    "scripts/dev/local-service-ports.mjs": {
+      "files": {
+        "scripts/dev/local-service-ports.mjs": {}
+      }
+    },
+    "scripts/speed-chart/render-speed-chart.mjs": {
+      "files": {
+        "scripts/speed-chart/render-speed-chart.mjs": {}
+      }
+    },
+    "scripts/sync-template.mjs": {
+      "files": {
+        "scripts/sync-template.mjs": {}
+      }
+    },
+    "scripts/verify-publication.ts": {
+      "files": {
+        "scripts/verify-publication.ts": {}
+      }
+    },
+    "server/functions/self-serve-user-data-migration/index.ts": {
+      "unlisted": {
+        "jose": {}
+      }
+    },
+    "server/services/database-setup/setup.mjs": {
+      "files": {
+        "server/services/database-setup/setup.mjs": {}
+      }
+    },
+    "server/src/features/auth/handlers/offscreen-oauth.ts": {
+      "files": {
+        "server/src/features/auth/handlers/offscreen-oauth.ts": {}
+      }
+    },
+    "server/src/features/core/storage/read-query.ts": {
+      "files": {
+        "server/src/features/core/storage/read-query.ts": {}
+      }
+    },
+    "server/src/features/media-transcription/workers/scripts/generate-synthetic-fixture-primitives.mjs": {
+      "files": {
+        "server/src/features/media-transcription/workers/scripts/generate-synthetic-fixture-primitives.mjs": {}
+      }
+    },
+    "testing/e2e/extension/chrome-provider.ts": {
+      "unlisted": {
+        "playwright-core": {}
+      }
+    },
+    "testing/e2e/scripts/local-managed-environment.mjs": {
+      "files": {
+        "testing/e2e/scripts/local-managed-environment.mjs": {}
+      }
+    },
+    "testing/e2e/scripts/openhands-direct-runtime.mjs": {
+      "files": {
+        "testing/e2e/scripts/openhands-direct-runtime.mjs": {}
+      }
+    },
+    "testing/e2e/scripts/persistence-verification-storage.ts": {
+      "files": {
+        "testing/e2e/scripts/persistence-verification-storage.ts": {}
+      }
+    },
+    "testing/e2e/scripts/production-diagnostics-contracts.ts": {
+      "files": {
+        "testing/e2e/scripts/production-diagnostics-contracts.ts": {}
+      }
+    },
+    "testing/e2e/scripts/production-diagnostics-gateway.ts": {
+      "files": {
+        "testing/e2e/scripts/production-diagnostics-gateway.ts": {}
+      }
+    },
+    "testing/e2e/scripts/reset-content-entity.ts": {
+      "files": {
+        "testing/e2e/scripts/reset-content-entity.ts": {}
+      }
+    },
+    "testing/e2e/scripts/route-mutation-contracts.mjs": {
+      "files": {
+        "testing/e2e/scripts/route-mutation-contracts.mjs": {}
+      }
+    },
+    "testing/e2e/scripts/run-deterministic-openhands-extension-suite.mjs": {
+      "files": {
+        "testing/e2e/scripts/run-deterministic-openhands-extension-suite.mjs": {}
+      }
+    },
+    "testing/e2e/scripts/run-openhands-extension-suite.mjs": {
+      "files": {
+        "testing/e2e/scripts/run-openhands-extension-suite.mjs": {}
+      }
+    },
+    "testing/e2e/scripts/verify-dashboard-content-storage.ts": {
+      "files": {
+        "testing/e2e/scripts/verify-dashboard-content-storage.ts": {}
+      }
+    },
+    "testing/e2e/scripts/verify-extension-agent-chat-workflow.ts": {
+      "files": {
+        "testing/e2e/scripts/verify-extension-agent-chat-workflow.ts": {}
+      }
+    },
+    "testing/e2e/scripts/verify-extension-tag-storage.ts": {
+      "files": {
+        "testing/e2e/scripts/verify-extension-tag-storage.ts": {}
+      }
+    },
+    "testing/e2e/scripts/verify-social-media-enrichment.ts": {
+      "files": {
+        "testing/e2e/scripts/verify-social-media-enrichment.ts": {}
+      }
+    },
+    "testing/e2e/scripts/verify-youtube-screenshot-note-storage.ts": {
+      "files": {
+        "testing/e2e/scripts/verify-youtube-screenshot-note-storage.ts": {}
+      }
+    }
+  }
+}

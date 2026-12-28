@@ -1,0 +1,41 @@
+name: Set up a self-hosted release test
+description: Installs the dependencies and Chrome, and gets the packages and the extension that the jobs before it built.
+runs:
+  using: composite
+  steps:
+    - name: Set up dependencies
+      uses: ./.github/actions/setup-ci-deps
+
+    - name: Install Chrome
+      uses: ./.github/actions/playwright-cache
+      with:
+        save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+    # The arm64 image of GitHub has no browser, so its libraries can be missing.
+    - name: Install the libraries of Chrome
+      if: ${{ runner.arch == 'ARM64' }}
+      shell: bash
+      run: pnpm exec e2e-web install chromium --with-deps
+
+    # Ubuntu blocks the sandbox of a Chrome that no package installed.
+    - name: Let Chrome start with its sandbox
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+    - name: Get the base package
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: self-hosted-test-base
+        path: packages/base
+
+    - name: Get the package of this commit
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: self-hosted-test-next
+        path: packages/next
+
+    - name: Get the extension
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: self-hosted-test-extension
+        path: extension

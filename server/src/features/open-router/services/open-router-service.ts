@@ -1,0 +1,454 @@
+import { Effect } from "effect";
+import { combineSignals } from "@app/common/features/core/utils/combine-signals";
+import type { MemexServicesCredential } from "@app/common/features/memex-services/types";
+import type {
+  OpenRouterModelCatalogEntry,
+  OpenRouterModelSummary,
+} from "@app/common/features/ai-chat/types";
+import { createOpenRouterChatModelConfig } from "~/features/core/utils/open-router-model-config";
+import type { TypeSafeQuestions } from "../../typesafe/services/types";
+import type { MemexServicesOpenRouter } from "../../memex-services/types";
+import {
+  parseChatSearchNeedResponse,
+  parseChatSearchPlannerResponse,
+} from "../utils/chat-response-parsers";
+import {
+  isOpenRouterModelsApiRecord,
+  mapOpenRouterModelCatalogEntry,
+} from "../utils/model-catalog-mapper";
+import { postOpenRouter } from "../utils/post-open-router";
+import { requestOpenRouterDecisions } from "../utils/request-decisions";
+import { requestSearchRewrite } from "../utils/search-rewrite-request";
+import {
+  type ChatSearchNeedDecision,
+  type OpenRouterBillingContext,
+  type OpenRouterChatOptions,
+  type OpenRouterChatServiceInterface,
+  type OpenRouterDecisionOptions,
+  type OpenRouterDecisionResult,
+  type OpenRouterMessage,
+  type OpenRouterProviderRouting,
+  type OpenRouterProxyChatOptions,
+  type OpenRouterSearchRewriteOptions,
+  type OpenRouterUsageMetadata,
+  type SearchRewriteResult,
+  resolveQueryRewriteModel,
+} from "../types";
+
+import {
+  createRequestAbortController,
+  DEFAULT_OPEN_ROUTER_REQUEST_TIMEOUT_MS,
+} from "../utils/request-abort-controller";
+import {
+  buildChatCompletionBody,
+  buildReasoningConfig,
+} from "../utils/chat-completion-request";
+import {
+  CHAT_SEARCH_NEED_SYSTEM_PROMPT,
+  CHAT_SEARCH_PLANNER_SYSTEM_PROMPT,
+} from "../utils/chat-search-prompts";
+import { readChatStreamResponse } from "../utils/chat-stream-reader";
+import { assertOpenRouterResponseOk } from "../utils/response-error";
+
+export type {
+  ChatSearchNeedDecision,
+  OpenRouterBillingContext,
+  OpenRouterChatOptions,
+  OpenRouterDecisionOptions,
+  OpenRouterDecisionResult,
+  OpenRouterMessage,
+  OpenRouterProviderRouting,
+  OpenRouterProxyChatOptions,
+  OpenRouterUsageMetadata,
+  SearchRewriteResult,
+} from "../types";
+
+const QWEN_37_FLASH_MODEL = "qwen/qwen3.7-flash";
+const CHAT_SEARCH_PLANNER_MODEL = QWEN_37_FLASH_MODEL;
+
+interface OpenRouterServiceDeps {
+  apiKey: string;
+  chatCompletionsUrl?: string;
+  decisionsUrl?: string;
+  requestTimeoutMs?: number;
+  queryRewriteModel?: string;
+  /** Calls paid with Memex credits, for an instance without its own key. */
+  memexServices?: MemexServicesOpenRouter;
+}
+
+export class OpenRouterService implements OpenRouterChatServiceInterface {
+  constructor(private readonly deps: OpenRouterServiceDeps) {}
+
+  hasApiKey(): boolean {
+    return Boolean(this.deps.apiKey);
+  }
+
+  supportsChat(): Effect.Effect<boolean, never> {
+    return Effect.succeed(this.hasApiKey());
+  }
+
+  evaluateDecisions<const Q extends TypeSafeQuestions>(
+    options: OpenRouterDecisionOptions<Q>,
+  ): Effect.Effect<OpenRouterDecisionResult<Q>, unknown> {
+    const { apiKey, memexServices, decisionsUrl, requestTimeoutMs } = this.deps;
+    return requestOpenRouterDecisions({
+      options,
+      apiKey: options.apiKey || apiKey,
+      memexServices,
+      decisionsUrl,
+      requestTimeoutMs,
+    });
+  }
+
+  private getChatCompletionsUrl(): string {
+    return (
+      this.deps.chatCompletionsUrl ||
+      "https://openrouter.ai/api/v1/chat/completions"
+    );
+  }
+
+  /** `options.signal` also stops the body, which streams after the answer. */
+  proxyChatCompletions(
+    options: OpenRouterProxyChatOptions,
+  ): Effect.Effect<Response, unknown> {
+    return Effect.tryPromise({
+      try: async (signal) => {
+        const apiKey = options.apiKey || this.deps.apiKey;
+        if (!apiKey) {
+          throw new Error("OpenRouter API key is required");
+        }
+
+        return fetch(this.getChatCompletionsUrl(), {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://memex.garden",
+            "X-Title": "Memex",
+          },
+          body: JSON.stringify(options.body),
+          signal: options.signal
+            ? combineSignals(options.signal, signal)
+            : signal,
+        });
+      },
+      catch: (error) => error,
+    });
+  }
+
+  private fetchChatCompletion(options: {
+    apiKey?: string;
+    model: string;
+    messages: OpenRouterMessage[];
+    headers: Record<string, string>;
+    provider?: OpenRouterProviderRouting;
+    stream: boolean;
+    reasoning: ReturnType<typeof buildReasoningConfig>;
+    temperature?: number;
+    topP?: number;
+    seed?: number;
+    maxTokens?: number;
+    responseFormat?: OpenRouterChatOptions["responseFormat"];
+    signal?: AbortSignal;
+    memexServicesCredential?: MemexServicesCredential | null;
+  }): Effect.Effect<Response, unknown> {
+    return postOpenRouter({
+      memexServices: this.deps.memexServices,
+      memexServicesCredential: options.memexServicesCredential,
+      url: this.getChatCompletionsUrl(),
+      path: "v1/chat/completions",
+      apiKey: options.apiKey,
+      headers: options.headers,
+      body: buildChatCompletionBody(options),
+      signal: options.signal,
+    });
+  }
+
+  chat(options: OpenRouterChatOptions): Effect.Effect<
+    {
+      content: string;
+      usage?: OpenRouterUsageMetadata;
+      reasoning?: boolean;
+      providerGenerationId?: string;
+      modelId?: string;
+    },
+    unknown
+  > {
+    const apiKey = options.apiKey || this.deps.apiKey;
+    const { messages, headers = {}, provider, signal, timeoutMs } = options;
+    const effectiveTimeoutMs =
+      timeoutMs ??
+      this.deps.requestTimeoutMs ??
+      DEFAULT_OPEN_ROUTER_REQUEST_TIMEOUT_MS;
+    const fetchChatCompletion = this.fetchChatCompletion.bind(this);
+
+    return Effect.acquireUseRelease(
+      Effect.sync(() =>
+        createRequestAbortController(signal, effectiveTimeoutMs),
+      ),
+      (requestAbortController) =>
+        Effect.gen(function* () {
+          const modelId = options.model.primary;
+          const response = yield* fetchChatCompletion({
+            apiKey,
+            model: modelId,
+            messages,
+            headers,
+            provider,
+            stream: false,
+            reasoning: buildReasoningConfig(options, modelId),
+            temperature: options.temperature,
+            topP: options.topP,
+            seed: options.seed,
+            maxTokens: options.maxTokens,
+            responseFormat: options.responseFormat,
+            signal: requestAbortController.signal,
+            memexServicesCredential: options.memexServicesCredential,
+          });
+
+          yield* Effect.tryPromise({
+            try: () => assertOpenRouterResponseOk(response),
+            catch: (error) => error,
+          });
+
+          const data = yield* Effect.tryPromise({
+            try: () =>
+              response.json() as Promise<{
+                id?: string;
+                model?: string;
+                choices?: Array<{
+                  message?: { content?: string };
+                }>;
+                usage?: OpenRouterUsageMetadata;
+              }>,
+            catch: (error) => error,
+          });
+          return {
+            content: data.choices?.[0]?.message?.content || "",
+            usage: data.usage,
+            providerGenerationId: data.id,
+            modelId: data.model,
+          };
+        }),
+      (requestAbortController) =>
+        Effect.sync(() => requestAbortController.cleanup()),
+    );
+  }
+
+  async openChatStream(
+    options: OpenRouterChatOptions,
+  ): Promise<
+    AsyncGenerator<string, OpenRouterUsageMetadata | undefined, unknown>
+  > {
+    const apiKey = options.apiKey || this.deps.apiKey;
+    return this.openChatStreamWithFallback(options, apiKey);
+  }
+
+  async *streamChat(
+    options: OpenRouterChatOptions,
+  ): AsyncGenerator<string, OpenRouterUsageMetadata | undefined, unknown> {
+    const stream = await this.openChatStream(options);
+    return yield* stream;
+  }
+
+  private async *openChatStreamWithFallback(
+    options: OpenRouterChatOptions,
+    apiKey: string | undefined,
+  ): AsyncGenerator<string, OpenRouterUsageMetadata | undefined, unknown> {
+    if (!apiKey) {
+      throw new Error("OpenRouter API key is required");
+    }
+
+    const { messages, headers = {}, provider, signal } = options;
+    const response = await fetch(this.getChatCompletionsUrl(), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://memex.garden",
+        "X-Title": "Memex",
+        ...headers,
+      },
+      body: JSON.stringify(
+        buildChatCompletionBody({
+          model: options.model.primary,
+          messages,
+          provider,
+          stream: true,
+          reasoning: buildReasoningConfig(options, options.model.primary),
+          temperature: options.temperature,
+          topP: options.topP,
+          seed: options.seed,
+          maxTokens: options.maxTokens,
+          responseFormat: options.responseFormat,
+        }),
+      ),
+      signal,
+    });
+
+    await assertOpenRouterResponseOk(response);
+
+    if (!response.body) {
+      throw new Error("No response body");
+    }
+
+    return yield* readChatStreamResponse(response.body);
+  }
+
+  evaluateChatSearchNeed(
+    input: {
+      question: string;
+      recentMessages: Array<{ role: string; content: string }>;
+      existingReferenceCount: number;
+    },
+    billingContext: OpenRouterBillingContext,
+    memexServicesCredential?: MemexServicesCredential | null,
+  ): Effect.Effect<ChatSearchNeedDecision, unknown> {
+    return this.chat({
+      model: createOpenRouterChatModelConfig(CHAT_SEARCH_PLANNER_MODEL),
+      messages: [
+        {
+          role: "system",
+          content: CHAT_SEARCH_NEED_SYSTEM_PROMPT,
+        },
+        {
+          role: "user",
+          content: JSON.stringify(input),
+        },
+      ],
+      billingContext,
+      memexServicesCredential,
+    }).pipe(
+      Effect.map(({ content }) => parseChatSearchNeedResponse(input, content)),
+    );
+  }
+
+  planChatSearchQueries(
+    query: string,
+    billingContext: OpenRouterBillingContext,
+    memexServicesCredential?: MemexServicesCredential | null,
+  ): Effect.Effect<string[], unknown> {
+    return this.chat({
+      model: createOpenRouterChatModelConfig(CHAT_SEARCH_PLANNER_MODEL),
+      messages: [
+        {
+          role: "system",
+          content: CHAT_SEARCH_PLANNER_SYSTEM_PROMPT,
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            question: query,
+          }),
+        },
+      ],
+      billingContext,
+      memexServicesCredential,
+    }).pipe(
+      Effect.map(({ content }) =>
+        parseChatSearchPlannerResponse(query, content),
+      ),
+    );
+  }
+
+  async listModels(options?: {
+    apiKey?: string;
+    signal?: AbortSignal;
+  }): Promise<OpenRouterModelSummary[]> {
+    const catalogEntries = await this.listModelCatalogEntries(options);
+
+    return catalogEntries
+      .map(
+        ({
+          rawMetadata: _rawMetadata,
+          provider: _provider,
+          popularityRank: _popularityRank,
+          ...model
+        }) => model,
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async listModelCatalogEntries(options?: {
+    apiKey?: string;
+    signal?: AbortSignal;
+    sort?: "most-popular" | "top-weekly";
+  }): Promise<OpenRouterModelCatalogEntry[]> {
+    const apiKey = options?.apiKey || this.deps.apiKey;
+    if (!apiKey) {
+      throw new Error("OpenRouter API key is required");
+    }
+
+    const modelsUrl = new URL("https://openrouter.ai/api/v1/models");
+    modelsUrl.searchParams.set("input_modalities", "text");
+    modelsUrl.searchParams.set("output_modalities", "text");
+    if (options?.sort) {
+      modelsUrl.searchParams.set("sort", options.sort);
+    }
+
+    const response = await fetch(modelsUrl.toString(), {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://memex.garden",
+        "X-Title": "Memex",
+      },
+      signal: options?.signal,
+    });
+
+    await assertOpenRouterResponseOk(response);
+
+    const payload = (await response.json()) as {
+      data?: unknown[];
+    };
+
+    return (payload.data ?? [])
+      .filter(isOpenRouterModelsApiRecord)
+      .map(mapOpenRouterModelCatalogEntry);
+  }
+
+  rewriteSearchQuery(
+    query: string,
+    billingContext: OpenRouterBillingContext,
+    memexServicesCredential?: MemexServicesCredential | null,
+    options?: OpenRouterSearchRewriteOptions,
+  ): Effect.Effect<SearchRewriteResult, unknown> {
+    return requestSearchRewrite({
+      query,
+      billingContext,
+      memexServicesCredential,
+      options,
+      apiKey: this.deps.apiKey,
+      chatCompletionsUrl: this.getChatCompletionsUrl(),
+      requestTimeoutMs: this.deps.requestTimeoutMs,
+      queryRewriteModel: this.deps.queryRewriteModel,
+      memexServices: this.deps.memexServices,
+    });
+  }
+
+  translateQuery(
+    query: string,
+    billingContext: OpenRouterBillingContext,
+    memexServicesCredential?: MemexServicesCredential | null,
+  ): Effect.Effect<string, unknown> {
+    return this.chat({
+      model: createOpenRouterChatModelConfig(
+        resolveQueryRewriteModel(this.deps.queryRewriteModel),
+      ),
+      messages: [
+        {
+          role: "system",
+          content:
+            'You are a search query optimizer. Extract the core keywords and entities from the query, removing conversational filler (e.g., "I am looking for", "find me", "searching for"). Keep the output concise and faithful to the original intent. Output ONLY the keywords. Do NOT include explanations, bolding, quotes, or any other formatting.',
+        },
+        {
+          role: "user",
+          content: `Query: ${query}\n\nKeywords:`,
+        },
+      ],
+      billingContext,
+      memexServicesCredential,
+    }).pipe(Effect.map(({ content }) => content.trim()));
+  }
+}

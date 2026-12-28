@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "vitest/globals"],
+    "paths": {
+      "@app/common/*": ["../../common/src/*"]
+    }
+  },
+  "include": [
+    "tests/**/*.ts",
+    "*.config.ts",
+    "project.ts",
+    "fixtures.ts",
+    "page-objects/**/*.ts",
+    "scenarios/**/*.ts",
+    "extension/**/*.ts",
+    "self-hosted/**/*.ts",
+    "mobile/**/*.ts",
+    "scripts/**/*.ts"
+  ]
+}

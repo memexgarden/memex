@@ -1,0 +1,26 @@
+{
+  "provenance": {
+    "source": "https://react.dev/_next/static/css/60bf68a92a5cf55a.css",
+    "provider": "react.dev",
+    "capturedAt": "2026-12-27T17:38:32.218Z",
+    "license": "https://opensource.org/license/mit",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://react.dev/_next/static/css/60bf68a92a5cf55a.css",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "text/css; charset=utf-8",
+      "last-modified": "Sun, 27 Dec 2026 15:26:05 GMT"
+    },
+    "gzipBodyFile": "react.dev-6b54330d6c1173f56563.css.gz"
+  }
+}

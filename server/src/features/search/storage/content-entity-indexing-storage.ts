@@ -1,0 +1,226 @@
+import { Effect } from "effect";
+import type { Tables } from "@app/common/features/core/database/database.types";
+import type { CommonJson } from "@app/common/features/core/database/database-client-types";
+import type { BackendDatabaseClient } from "../../core/database/database";
+import { readPostgrestEffect } from "../../core/storage/backend-read-query";
+import { readByIdsEffect } from "../../core/storage/read-by-ids";
+
+export function getContentEntityMetadataByIds(
+  db: BackendDatabaseClient,
+  contentEntityIds: string[],
+): Effect.Effect<Array<{ id: string; metadata: CommonJson | null }>, unknown> {
+  return readByIdsEffect(contentEntityIds, (batch, signal) =>
+    db
+      .from("content_entities")
+      .select("id, metadata")
+      .in("id", batch)
+      .abortSignal(signal),
+  );
+}
+
+export async function getContentEntityUserId(
+  db: BackendDatabaseClient,
+  contentEntityId: string,
+): Promise<string | null> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("user_id")
+    .eq("id", contentEntityId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data?.user_id ?? null;
+}
+
+export async function getContentEntityIdentity(
+  db: BackendDatabaseClient,
+  contentEntityId: string,
+): Promise<{
+  id: string;
+  type: string;
+  user_id: string | null;
+} | null> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("id, type, user_id")
+    .eq("id", contentEntityId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data;
+}
+
+export async function findContentEntityByTypeAndExternalId(
+  db: BackendDatabaseClient,
+  params: {
+    type: Tables<"content_entities">["type"];
+    externalId: string;
+  },
+): Promise<{
+  id: string;
+  metadata: CommonJson | null;
+  lifecycle_status: string | null;
+} | null> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("id, metadata, lifecycle_status")
+    .eq("type", params.type)
+    .eq("external_id", params.externalId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data;
+}
+
+export function getContentEntitiesForSourceContext(
+  db: BackendDatabaseClient,
+  contentEntityIds: string[],
+): Effect.Effect<
+  Array<{
+    id: string;
+    type: string;
+    metadata: CommonJson | null;
+    external_id: string | null;
+  }>,
+  unknown
+> {
+  return readByIdsEffect(contentEntityIds, (batch, signal) =>
+    db
+      .from("content_entities")
+      .select("id, type, metadata, external_id")
+      .in("id", batch)
+      .abortSignal(signal),
+  );
+}
+
+export async function getSelectorRows(
+  db: BackendDatabaseClient,
+  selectorIds: string[],
+): Promise<Array<{ id: string; metadata: CommonJson | null }>> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("id, metadata")
+    .in("id", selectorIds)
+    .eq("type", "selector");
+  if (error) {
+    throw error;
+  }
+  return data ?? [];
+}
+
+export async function getSelectorMetadataRows(
+  db: BackendDatabaseClient,
+  selectorIds: string[],
+): Promise<Array<{ metadata: CommonJson | null }>> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("metadata")
+    .eq("type", "selector")
+    .in("id", selectorIds);
+  if (error) {
+    throw error;
+  }
+  return data ?? [];
+}
+
+export async function getContentEntityId(
+  db: BackendDatabaseClient,
+  contentEntityId: string,
+): Promise<string | null> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("id")
+    .eq("id", contentEntityId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data?.id ?? null;
+}
+
+export async function getContentEntityTypeAndMetadata(
+  db: BackendDatabaseClient,
+  contentEntityId: string,
+): Promise<{ type: string; metadata: CommonJson | null } | null> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("type, metadata")
+    .eq("id", contentEntityId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data;
+}
+
+export async function getIndexingContentEntity(
+  db: BackendDatabaseClient,
+  contentEntityId: string,
+): Promise<{
+  id: string;
+  type: string;
+  metadata: CommonJson | null;
+  lifecycle_status: string | null;
+  user_id: string | null;
+  external_id: string | null;
+} | null> {
+  const { data, error } = await db
+    .from("content_entities")
+    .select("id, type, metadata, lifecycle_status, user_id, external_id")
+    .eq("id", contentEntityId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  return data;
+}
+
+export async function getRelationshipSources(
+  db: BackendDatabaseClient,
+  targetId: string,
+): Promise<string[]> {
+  const { data, error } = await db
+    .from("content_entities_relationships")
+    .select("source_id")
+    .eq("target_id", targetId);
+  if (error) {
+    throw error;
+  }
+  return (data ?? []).flatMap((row) =>
+    typeof row.source_id === "string" ? [row.source_id] : [],
+  );
+}
+
+export function getRelationshipsInvolvingContentEntity(
+  db: BackendDatabaseClient,
+  contentEntityId: string,
+): Effect.Effect<Array<{ source_id: string; target_id: string }>, unknown> {
+  return readPostgrestEffect((signal) =>
+    db
+      .from("content_entities_relationships")
+      .select("source_id, target_id")
+      .or(`source_id.eq.${contentEntityId},target_id.eq.${contentEntityId}`)
+      .abortSignal(signal),
+  );
+}
+
+/** The page of a selector. Its references to other content do not count. */
+export function getFirstRelationshipTarget(
+  db: BackendDatabaseClient,
+  sourceId: string,
+): Effect.Effect<string | null, unknown> {
+  return readPostgrestEffect((signal) =>
+    db
+      .from("content_entities_relationships")
+      .select("target_id")
+      .eq("source_id", sourceId)
+      // Older page links have no relationship type.
+      .or("relationship_type.in.(selector,chunks),relationship_type.is.null")
+      .order("created_at")
+      .limit(1)
+      .abortSignal(signal),
+  ).pipe(Effect.map((rows) => rows[0]?.target_id ?? null));
+}

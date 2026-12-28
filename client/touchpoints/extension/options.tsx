@@ -1,0 +1,337 @@
+import { ConsoleLoggerService } from "@app/common/features/core/services/console-logger-service";
+import { ResponsiveToastProvider } from "@/features/core/ui/components/responsive-toast-provider";
+import { UIFrontendAppProvider } from "@/features/core/live/ui/frontend-app-runtime";
+import AuthPage from "@/features/app-runtime/ui/auth-page";
+import "@/features/core/ui/app.css";
+import { Button } from "@/features/core/ui/coss/button";
+import { Spinner } from "@/features/core/ui/coss/spinner";
+import HelpPage from "@/features/help/ui/help-page";
+import { MemexThemeProvider } from "@/features/ui-theme/ui/memex-theme-provider";
+import { FontLoader } from "@/features/ui-theme/ui/font-loader";
+import { ThemeProvider } from "@/features/ui-theme/ui/provider";
+import type { ReactNode } from "react";
+import ReactDOM from "react-dom/client";
+import { OverlayEnvironmentProvider } from "@/features/core/ui/components/overlay";
+
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "@/features/core/ui/coss/dialog";
+import { useOverlay } from "@/features/core/ui/components/overlay";
+
+import { createRpcClient } from "@/features/web-extension-rpc/utils/web-extension-rpc";
+import { WebExtensionRpcTransport } from "@/features/web-extension-rpc/utils/transports/web-extension";
+import { setupContentScriptServices } from "@/features/core/live/services/content-script";
+import { createAppRuntimeConfig } from "@/features/core/live/create-app-runtime-config";
+import type { ExtUICapabilities } from "@/features/core/live/ui/ui-capabilities";
+import { getNativeHostEnvironment } from "@/features/core/utils/host-environment";
+import { postMobileWebViewReady } from "@/features/mobile-browser/ui/mobile-browser-messages";
+import { MobileInstanceSelection } from "@/features/self-hosting/ui/mobile-instance-selection";
+import { ThemePreferenceSwitch } from "@/features/core/ui/components/theme-preference-switch";
+import {
+  openFeaturebaseSupportChat,
+  toggleFeaturebaseSupportChat,
+} from "@/features/help/utils/open-featurebase-chat";
+import { ExtUIContextProvider } from "@/features/core/live/ui/context-provider";
+
+import type { BackgroundModuleRemoteInterfaces } from "@/features/core/live/background-worker/types";
+import { ContentViewerFilesStorage } from "@/features/content-viewer/utils/file-cache-key";
+import { OptionsScriptGlobalUILogic } from "@/features/global-ui-state/ui/options-script-global-ui-logic";
+import { createGlobalUIPluginFactories } from "@/features/app-runtime/ui/create-global-ui-plugin-factories";
+import { ErrorBox } from "@/features/in-page-ui/ui/error-box";
+import { OptionsContextProvider } from "@/features/core/live/ui/options-script-context-provider";
+import { OptionsContextType } from "@/features/core/live/options-script/types";
+import { useLogic } from "@/features/core/logic/use-logic";
+
+import { FullPageLoadingFallback } from "@/features/auth/ui/full-page-loading";
+import { initializeExtensionBackendProfile } from "@/features/self-hosting/utils/extension/backend-profiles";
+import { setupExtensionBackendProfileConfig } from "@/features/core/live/setup-extension-backend-profile-config";
+import { BackendProfilesPage } from "@/features/self-hosting/ui/backend-profiles-page";
+import {
+  DEFAULT_UI_THEME_PREFERENCE,
+  resolveUIThemePreference,
+} from "@/features/ui-theme/utils/ui-theme-bootstrap";
+import {
+  getViewerRedirectUrlFromLocation,
+  OptionsPageLogic,
+  type PermissionReason,
+} from "@/features/options-page/ui/options-page-logic";
+
+const logger = new ConsoleLoggerService({ minLevel: "debug" });
+
+// Options only renders Auth, Help, BackendProfiles, and the permission dialog;
+// keep it decoupled from `createAppUICapabilities()` so it does not pull the
+// full dashboard, editor, chat, and chart bundle into `options.js`.
+function createOptionsUICapabilities(): ExtUICapabilities {
+  return {
+    auth: {
+      getNativeHostEnvironment,
+      postAuthWebViewReady: () => postMobileWebViewReady("auth"),
+      loadRelayProviderTokens: () =>
+        import("@/features/auth/utils/oauth-relay-provider-token"),
+      MobileInstanceSelection,
+      ThemePreferenceSwitch,
+    },
+    supportChat: {
+      openSupportChat: (params) => openFeaturebaseSupportChat(logger, params),
+      toggleSupportChat: (params) =>
+        toggleFeaturebaseSupportChat(logger, params),
+    },
+  } as ExtUICapabilities;
+}
+
+const PERMISSION_COPY: Record<
+  PermissionReason,
+  { title: string; text: string }
+> = {
+  "auto-update": {
+    title: "Enable Automatic Re-injection",
+    text: "To enable automatic re-injection of Memex after updates, we need permission to access websites.",
+  },
+  "video-transcription": {
+    title: "Enable Video Transcription",
+    text: "To extract audio from videos for transcription, Memex needs permission to access websites.",
+  },
+};
+
+function formatRpcErrorContext(params: {
+  prefix: string;
+  moduleName: unknown;
+  methodName?: unknown;
+  event?: unknown;
+}): string {
+  const segments = [String(params.prefix), String(params.moduleName)];
+
+  if (params.methodName != null) {
+    segments.push(`.${String(params.methodName)}`);
+  }
+  if (params.event != null) {
+    segments.push(`:${String(params.event)}`);
+  }
+
+  return segments.join("");
+}
+
+function createOptionsDependencies() {
+  const rpcTransport = new WebExtensionRpcTransport({
+    onError: (error, { moduleName, methodName, event }) => {
+      bgModules.errorHandling.events.emitDetached({
+        type: "captureError",
+        error,
+        options: {
+          context: formatRpcErrorContext({
+            prefix: "unified-ui-rpc-failure:",
+            moduleName,
+            methodName,
+            event,
+          }),
+          errorClass: "red",
+        },
+      });
+    },
+  });
+  const bgModules =
+    createRpcClient<BackgroundModuleRemoteInterfaces>(rpcTransport);
+  const services = setupContentScriptServices({
+    window,
+    webExtAPIs: chrome,
+    document,
+    bgModules,
+    runtimeConfig: createAppRuntimeConfig(),
+  });
+  const contentViewerFilesStorage = new ContentViewerFilesStorage({
+    logger: services.logger,
+  });
+  return { rpcTransport, bgModules, services, contentViewerFilesStorage };
+}
+
+const App = ({
+  rpcTransport,
+  bgModules,
+  services,
+  contentViewerFilesStorage,
+}: ReturnType<typeof createOptionsDependencies>) => {
+  const { logic: pageLogic, state: pageState } = useLogic({
+    LogicClass: OptionsPageLogic,
+    deps: { bgModules, logger },
+  });
+  const {
+    route,
+    showPermissionPrompt,
+    autoAttemptFailed,
+    isPermissionProcessing,
+    permissionReason,
+    initialTheme,
+  } = pageState;
+
+  const inputs1 = {
+    initialTheme:
+      initialTheme ?? resolveUIThemePreference(DEFAULT_UI_THEME_PREFERENCE),
+    closeTab: () => {
+      window.close();
+    },
+  };
+  const { logic: globalLogic, state: globalState } = useLogic({
+    LogicClass: OptionsScriptGlobalUILogic,
+    deps: {
+      services,
+      bgModules,
+      rpcTransport,
+      createPluginFactories: createGlobalUIPluginFactories,
+    },
+    inputs: inputs1,
+  });
+
+  const isSystemDarkMode =
+    window.matchMedia &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+
+  const viewerRedirectUrl = getViewerRedirectUrlFromLocation();
+
+  const permissionOverlay = useOverlay({
+    kind: "dialog",
+    isOpen: showPermissionPrompt,
+    documentSurface: "owned",
+    zIndex: 10000,
+    shouldClose: () => false,
+  });
+  if (!initialTheme || viewerRedirectUrl) {
+    return (
+      <ThemeProvider defaultTheme={isSystemDarkMode ? "dark" : "light"}>
+        <FontLoader />
+        <FullPageLoadingFallback />
+      </ThemeProvider>
+    );
+  }
+
+  const context: OptionsContextType = {
+    uiCapabilities: createOptionsUICapabilities(),
+    services,
+    bgModules,
+    storage: {
+      contentViewerFiles: contentViewerFilesStorage,
+    },
+    globalLogic,
+    events: globalLogic.events,
+    globalState,
+  };
+
+  let content: ReactNode;
+  if (showPermissionPrompt) {
+    const copy = permissionReason
+      ? PERMISSION_COPY[permissionReason]
+      : PERMISSION_COPY["auto-update"];
+
+    content = (
+      <Dialog
+        {...permissionOverlay.rootProps}
+        {...permissionOverlay.modalProps}
+      >
+        <DialogPopup
+          portalProps={permissionOverlay.portalProps}
+          {...permissionOverlay.popupProps}
+          {...permissionOverlay.focusProps}
+          aria-label={copy.title}
+          role="alertdialog"
+          showCloseButton={false}
+          bottomStickOnMobile={false}
+        >
+          {isPermissionProcessing ? (
+            <DialogPanel aria-busy={"true"}>
+              <Spinner className={"size-5"} />
+            </DialogPanel>
+          ) : autoAttemptFailed ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{copy.title}</DialogTitle>
+                <DialogDescription>{copy.text}</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button
+                  onClick={pageLogic.cancelPermissionPrompt}
+                  variant="outline"
+                  size="default"
+                >
+                  {"Cancel"}
+                </Button>
+                <Button
+                  onClick={pageLogic.grantPermission}
+                  variant="default"
+                  size="default"
+                >
+                  {"Grant Permission"}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
+    );
+  } else if (route === "auth") {
+    content = <AuthPage {...context} />;
+  } else if (route === "instances") {
+    content = <BackendProfilesPage />;
+  } else {
+    content = <HelpPage />;
+  }
+
+  return (
+    <ExtUIContextProvider {...context}>
+      <OptionsContextProvider>
+        <MemexThemeProvider
+          theme={globalState.colorTheme}
+          defaultTheme={isSystemDarkMode ? "dark" : "light"}
+          iconsService={context.services.icons}
+        >
+          <FontLoader />
+          {content}
+          <ResponsiveToastProvider
+            // The sign-in page has its theme switch at the bottom right.
+            desktopPosition={route === "auth" ? "bottom-left" : undefined}
+            // The notes panel opens over the place of the toasts.
+            isAboveOverlays
+          >
+            <ErrorBox />
+          </ResponsiveToastProvider>
+        </MemexThemeProvider>
+      </OptionsContextProvider>
+    </ExtUIContextProvider>
+  );
+};
+
+const rootEl = document.getElementById("app");
+if (!rootEl) {
+  throw new Error("Root element not found");
+}
+
+const root = ReactDOM.createRoot(rootEl);
+setupExtensionBackendProfileConfig();
+void initializeExtensionBackendProfile()
+  .then(async () => {
+    const deps = createOptionsDependencies();
+    await deps.services.siteLogics.initialize();
+    root.render(
+      <OverlayEnvironmentProvider anchor={rootEl}>
+        <UIFrontendAppProvider
+          context={{
+            services: deps.services,
+            bgModules: deps.bgModules,
+          }}
+        >
+          <App {...deps} />
+        </UIFrontendAppProvider>
+      </OverlayEnvironmentProvider>,
+    );
+  })
+  .catch((error) => {
+    logger.error("Failed to initialize extension backend profile", {
+      error,
+    });
+    rootEl.textContent =
+      "Could not load the selected Memex instance. Reload the extension to try again.";
+  });

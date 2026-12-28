@@ -1,0 +1,110 @@
+import { Effect } from "effect";
+import { combineSignals } from "@app/common/features/core/utils/combine-signals";
+import { Logic } from "@app/common/features/core/logic/logic";
+import {
+  OpenRouterDecisionTransportError,
+  type OpenRouterBillingContext,
+} from "~/features/open-router/types";
+import type {
+  TypeSafeEvaluateOptions,
+  TypeSafeQuestions,
+} from "../services/types";
+
+import {
+  OPENROUTER_JEV_MODEL,
+  type JevEvaluationLogicDeps,
+  type JevEvaluation,
+  type JevBillingEvaluator,
+} from "../types";
+
+export class JevEvaluationLogic extends Logic<
+  JevEvaluationLogicDeps,
+  Record<string, never>
+> {
+  constructor(deps: JevEvaluationLogicDeps) {
+    super({ deps, initialState: {} });
+  }
+
+  hasApiKey(): boolean {
+    return this.deps.openRouter.hasApiKey() || this.deps.typeSafe.hasApiKey();
+  }
+
+  forBillingContext(
+    billingContext: OpenRouterBillingContext,
+  ): JevBillingEvaluator {
+    return {
+      hasApiKey: () => this.hasApiKey(),
+      evaluate: (options) => this.evaluate(options, billingContext),
+    };
+  }
+
+  evaluate<const Q extends TypeSafeQuestions>(
+    options: TypeSafeEvaluateOptions<Q>,
+    billingContext: OpenRouterBillingContext,
+  ): Effect.Effect<JevEvaluation<Q>, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      yield* Effect.try({
+        try: () => options.signal?.throwIfAborted(),
+        catch: (error) => error,
+      });
+      if (
+        this.deps.openRouter.evaluateDecisions &&
+        (yield* Effect.tryPromise({
+          try: () => this.deps.openRouter.supportsChat(),
+          catch: (error) => error,
+        }))
+      ) {
+        const openRouterResult = yield* Effect.tryPromise({
+          try: (effectSignal) => {
+            if (!this.deps.openRouter.evaluateDecisions) {
+              return Promise.reject(
+                new Error("OpenRouter decisions are unavailable"),
+              );
+            }
+            return this.deps.openRouter.evaluateDecisions({
+              ...options,
+              signal: options.signal
+                ? combineSignals(options.signal, effectSignal)
+                : effectSignal,
+              model: OPENROUTER_JEV_MODEL,
+              billingContext,
+            });
+          },
+          catch: (error) => error,
+        }).pipe(
+          Effect.map((response): JevEvaluation<Q> => ({
+            ...response.evaluation,
+            source: "openrouter",
+          })),
+          Effect.catch((error) => {
+            if (
+              !(error instanceof OpenRouterDecisionTransportError) ||
+              options.signal?.aborted
+            ) {
+              return Effect.fail(error);
+            }
+            this.deps.backendSentry.captureException(error, {
+              context: "jev:openrouter-decision-failed",
+              extras: { model: OPENROUTER_JEV_MODEL },
+            });
+            if (!this.deps.typeSafe.hasApiKey()) {
+              return Effect.fail(error);
+            }
+            return Effect.succeed(null);
+          }),
+        );
+        if (openRouterResult) {
+          return openRouterResult;
+        }
+      }
+
+      const response = yield* this.deps.typeSafe.evaluate({
+        state: options.state,
+        questions: options.questions,
+        timeoutMs: options.timeoutMs,
+        model: options.model?.startsWith("jev-") ? options.model : undefined,
+      });
+      return { ...response, source: "typesafe" };
+    });
+  }
+}

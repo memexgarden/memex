@@ -1,0 +1,78 @@
+name: Save the markers of passed jobs
+description: Saves a marker for each job that ran, so that the same input files can skip it. Call it only after the required jobs passed.
+inputs:
+  plan:
+    description: The outputs of the action ci-plan as JSON.
+    required: true
+  browser-only:
+    description: '"true" saves only the markers of the browser tests and live start, before the other jobs end.'
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Make the markers
+      shell: bash
+      run: |
+        for job in client server-unit backend mobile-provider scripts browser live-start; do
+          mkdir -p ".$job-passed"
+          touch ".$job-passed/marker"
+        done
+
+    # A run on `main` saves each marker again, because a pull request can
+    # restore only its own caches and those of `main`.
+    - name: Save the marker of the client tests
+      if: ${{ inputs.browser-only != 'true' && (fromJSON(inputs.plan).client-passed != 'true' || github.ref == 'refs/heads/main') }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .client-passed
+        key: ${{ fromJSON(inputs.plan).client-key }}
+
+    - name: Save the marker of the server unit tests
+      if: ${{ inputs.browser-only != 'true' && (fromJSON(inputs.plan).server-unit-passed != 'true' || github.ref == 'refs/heads/main') }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .server-unit-passed
+        key: ${{ fromJSON(inputs.plan).server-unit-key }}
+
+    - name: Save the marker of the backend integration tests
+      if: ${{ inputs.browser-only != 'true' && (fromJSON(inputs.plan).backend-passed != 'true' || github.ref == 'refs/heads/main') }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .backend-passed
+        key: ${{ fromJSON(inputs.plan).backend-key }}
+
+    - name: Save the marker of the mobile, provider and common tests
+      if: ${{ inputs.browser-only != 'true' && (fromJSON(inputs.plan).mobile-provider-passed != 'true' || github.ref == 'refs/heads/main') }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .mobile-provider-passed
+        key: ${{ fromJSON(inputs.plan).mobile-provider-key }}
+
+    - name: Save the marker of the script tests
+      if: ${{ inputs.browser-only != 'true' && (fromJSON(inputs.plan).scripts-passed != 'true' || github.ref == 'refs/heads/main') }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .scripts-passed
+        key: ${{ fromJSON(inputs.plan).scripts-key }}
+
+    # Elsewhere the job "Browser tests and live start" saves these two earlier.
+    - name: Save the marker of the browser tests
+      if: ${{ github.ref == 'refs/heads/main' || (inputs.browser-only == 'true' && fromJSON(inputs.plan).browser-passed != 'true') }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .browser-passed
+        key: ${{ fromJSON(inputs.plan).browser-key }}
+
+    - name: Save the marker of the live start
+      if: ${{ github.ref == 'refs/heads/main' || (inputs.browser-only == 'true' && fromJSON(inputs.plan).live-start-passed != 'true') }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .live-start-passed
+        key: ${{ fromJSON(inputs.plan).live-start-key }}

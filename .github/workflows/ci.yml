@@ -1,0 +1,513 @@
+name: CI
+run-name: ${{ github.event.action == 'labeled' && (!github.event.pull_request.draft || github.event.label.name != 'remote-babysit') && 'Ignored label' || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'remote-babysit') && 'Draft CI') || format('CI for {0}', github.ref) }}
+
+on:
+  push:
+    # The queue bot pushes this branch even when GITHUB_TOKEN suppresses merge_group.
+    branches: [main, "gh-readonly-queue/main/**"]
+  pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        labeled,
+      ]
+  merge_group:
+    types: [checks_requested]
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event.action == 'labeled' && (!github.event.pull_request.draft || github.event.label.name != 'remote-babysit') && github.run_id || 'ci' }}-${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.draft && (contains(github.event.pull_request.labels.*.name, 'remote-babysit') && 'draft-ci' || 'draft') || 'ready' }}
+  cancel-in-progress: true
+
+# Shared runners need read-only tokens and no secrets.
+jobs:
+  plan:
+    name: ${{ startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && 'PR intent' || 'Find a passed run of the same files' }}
+    if: ${{ (github.event.action != 'labeled' || (github.event.pull_request.draft && github.event.label.name == 'remote-babysit')) && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'remote-babysit')) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      draft-passed: ${{ steps.draft.outputs.passed }}
+      markers: ${{ toJSON(steps.plan.outputs) }}
+      migration-order: ${{ steps.plan.outputs.migration-order }}
+      client-passed: ${{ steps.plan.outputs.client-passed }}
+      server-unit-passed: ${{ steps.plan.outputs.server-unit-passed }}
+      backend-passed: ${{ steps.plan.outputs.backend-passed }}
+      mobile-provider-passed: ${{ steps.plan.outputs.mobile-provider-passed }}
+      scripts-passed: ${{ steps.plan.outputs.scripts-passed }}
+      browser-passed: ${{ steps.plan.outputs.browser-passed }}
+      build-key: ${{ steps.plan.outputs.build-key }}
+      build-found: ${{ steps.plan.outputs.build-found }}
+      distributions: ${{ steps.plan.outputs.distributions }}
+      programs-found: ${{ steps.plan.outputs.programs-found }}
+      live-start-passed: ${{ steps.plan.outputs.live-start-passed }}
+      self-hosted-key: ${{ steps.plan.outputs.self-hosted-key }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: ${{ !startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/') && 'blob:none' || '' }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check queued PR
+        if: startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEMPLATE_MAINTAINERS: ${{ vars.TEMPLATE_MAINTAINERS }}
+          PR_INTENT: ${{ vars.PR_INTENT }}
+        shell: bash
+        run: |
+          export QUEUED_HEAD
+          QUEUED_HEAD=$(git rev-parse HEAD^2)
+          dir=$(mktemp -d)
+          git archive refs/remotes/origin/main scripts .agents/review .github/workflows package.json | tar -x -C "$dir"
+          cd "$dir"
+          if [[ -f .github/workflows/auto-merge.yml || -f scripts/ci/check-queue.ts ]]; then
+            node scripts/ci/check-queue.ts
+          fi
+
+      - name: Check draft
+        id: draft
+        if: ${{ github.event.action == 'ready_for_review' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'remote-babysit') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.number }}
+        run: node scripts/ci/passed-draft.ts
+
+      - name: Compute CI plan
+        id: plan
+        uses: ./.github/actions/ci-plan
+
+  checks:
+    name: Checks
+    needs: plan
+    if: ${{ needs.plan.outputs.draft-passed != 'true' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Use the queue branch point for changed files
+        if: startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')
+        run: |
+          base=$(git merge-base refs/remotes/origin/main HEAD)
+          echo "MEMEX_PUBLISH_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: Run checks on ${{ github.sha }}
+        env:
+          MEMEX_CHECK_CONCURRENCY: "4"
+          MEMEX_SKIP_LINT_IN_FAST_CHECKS: "1"
+        run: pnpm run ci:checks:fast
+
+  lint:
+    name: Lint (${{ matrix.shard }})
+    needs: plan
+    if: ${{ needs.plan.outputs.draft-passed != 'true' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ci-client, ci-workspace]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          client-only: ${{ matrix.shard == 'ci-client' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'ci-client' }}
+
+      - name: Run lint on ${{ github.sha }}
+        run: bash scripts/checks/lint.sh ${{ matrix.shard }}
+
+  scripts:
+    name: Script tests ${{ matrix.shard }} of 2
+    needs: plan
+    if: ${{ needs.plan.outputs.scripts-passed != 'true' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Run script tests
+        run: pnpm run test:scripts --shard=${{ matrix.shard }}/2
+
+  build:
+    name: Build the test backend
+    needs: plan
+    if: ${{ (github.ref == 'refs/heads/main' && (needs.plan.outputs.build-found != 'true' || needs.plan.outputs.programs-found != 'true')) || needs.plan.outputs.build-found != 'true' && (needs.plan.outputs.browser-passed != 'true' || needs.plan.outputs.live-start-passed != 'true') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Save the backend programs on main
+        if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.programs-found != 'true' }}
+        uses: ./.github/actions/backend-programs
+
+      - name: Build and save the test build
+        if: ${{ needs.plan.outputs.build-found != 'true' }}
+        uses: ./.github/actions/test-build
+        with:
+          key: ${{ needs.plan.outputs.build-key }}
+
+  tests:
+    env: &sql-order
+      MEMEX_CI_MIGRATION_ORDER: ${{ needs.plan.outputs.migration-order }}
+    name: Tests (client-${{ matrix.shard }}/8)
+    needs: plan
+    if: ${{ needs.plan.outputs.client-passed != 'true' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          client-only: true
+
+      - name: Run tests
+        run: pnpm run test:app --shard=client-${{ matrix.shard }}/8
+
+  server-unit-tests:
+    env: *sql-order
+    name: Tests (server-unit-${{ matrix.shard }}/3)
+    needs: plan
+    if: ${{ needs.plan.outputs.server-unit-passed != 'true' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Run tests
+        run: pnpm run test:app --shard=server-unit-${{ matrix.shard }}/3
+
+  mobile-provider-tests:
+    env: *sql-order
+    name: Tests (mobile-provider)
+    needs: plan
+    if: ${{ needs.plan.outputs.mobile-provider-passed != 'true' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Run tests
+        run: pnpm run test:app --shard=mobile-provider
+
+  backend-tests:
+    env: *sql-order
+    name: Backend tests ${{ matrix.shard }} of 5
+    needs: plan
+    if: ${{ needs.plan.outputs.backend-passed != 'true' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Get the test build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e/_build
+          key: ${{ needs.plan.outputs.build-key }}
+
+      - name: Get the backend programs
+        uses: ./.github/actions/backend-programs
+
+      - name: Run tests
+        run: pnpm run test:app --shard=backend-${{ matrix.shard }}/5
+
+  distributions:
+    env: *sql-order
+    name: Distribution builds
+    needs: plan
+    if: ${{ needs.plan.outputs.distributions != 'false' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Build the changed distributions
+        uses: ./.github/actions/distribution-builds
+        with:
+          names: ${{ fromJSON(needs.plan.outputs.markers).distributions-names }}
+          key: ${{ fromJSON(needs.plan.outputs.markers).distributions-key }}
+
+  self-hosted:
+    name: Self-hosted release
+    needs: plan
+    if: ${{ needs.plan.outputs.self-hosted-key != 'none' }}
+    uses: ./.github/workflows/self-hosted-test.yml
+    with:
+      key: ${{ needs.plan.outputs.self-hosted-key }}
+
+  browser-tests:
+    env: *sql-order
+    name: Browser tests ${{ matrix.shard }} of 3
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.browser-passed != 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Get the test build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e/_build
+          key: ${{ needs.plan.outputs.build-key }}
+
+      - name: Get backend programs
+        uses: ./.github/actions/backend-programs
+
+      - name: Install browser
+        uses: ./.github/actions/playwright-cache
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+
+      - name: Run browser tests
+        env:
+          E2E_WORKERS: "2"
+        run: pnpm run test:browser --forbid-only --shard=${{ matrix.shard }}/3
+
+  live-start:
+    env: *sql-order
+    name: Live start
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.live-start-passed != 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Get the test build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e/_build
+          key: ${{ needs.plan.outputs.build-key }}
+
+      - name: Get backend programs
+        uses: ./.github/actions/backend-programs
+
+      - name: Start live server
+        run: pnpm run test:live-start
+
+  browser:
+    name: Browser tests and live start (${{ github.event.pull_request.head.sha || github.sha }})
+    needs: [plan, build, browser-tests, live-start]
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.plan.outputs.browser-passed != 'true' || needs.plan.outputs.live-start-passed != 'true') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Verify browser shards and live start
+        if: >-
+          ${{
+            needs.browser-tests.result == 'failure' ||
+            needs.browser-tests.result == 'cancelled' ||
+            needs.live-start.result == 'failure' ||
+            needs.live-start.result == 'cancelled' ||
+            !(needs.browser-tests.result == 'success' || (needs.browser-tests.result == 'skipped' && needs.plan.outputs.browser-passed == 'true')) ||
+            !(needs.live-start.result == 'success' || (needs.live-start.result == 'skipped' && needs.plan.outputs.live-start-passed == 'true'))
+          }}
+        run: |
+          echo 'Browser tests or live start failed.'
+          exit 1
+
+      - name: Check out the marker action
+        if: ${{ github.ref != 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+
+      - name: Save browser and live-start markers
+        if: ${{ github.ref != 'refs/heads/main' }}
+        continue-on-error: true
+        uses: ./.github/actions/memex-save-markers
+        with:
+          plan: ${{ needs.plan.outputs.markers }}
+          browser-only: true
+
+  performance:
+    name: Rendering benchmark
+    needs: plan
+    if: ${{ github.event_name == 'pull_request' && needs.plan.outputs.draft-passed != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run the benchmark
+        uses: ./.github/actions/rendering-benchmark
+
+  # A skipped label job must not replace the required check.
+  passed:
+    name: ${{ github.event.action == 'labeled' && (!github.event.pull_request.draft || github.event.label.name != 'remote-babysit') && 'Ignored label' || 'CI passed' }}
+    needs:
+      [
+        plan,
+        checks,
+        lint,
+        scripts,
+        build,
+        tests,
+        server-unit-tests,
+        mobile-provider-tests,
+        backend-tests,
+        distributions,
+        self-hosted,
+        browser-tests,
+        live-start,
+        browser,
+        performance,
+      ]
+    if: ${{ always() && (github.event.action != 'labeled' || (github.event.pull_request.draft && github.event.label.name == 'remote-babysit')) && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'remote-babysit')) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless each job passed
+        if: >-
+          ${{
+            contains(needs.*.result, 'failure') ||
+            contains(needs.*.result, 'cancelled') ||
+            needs.plan.result != 'success' ||
+            (needs.checks.result != 'success' && needs.plan.outputs.draft-passed != 'true') ||
+            (needs.lint.result != 'success' && needs.plan.outputs.draft-passed != 'true') ||
+            !(needs.scripts.result == 'success' || (needs.scripts.result == 'skipped' && needs.plan.outputs.scripts-passed == 'true')) ||
+            !(needs.tests.result == 'success' || (needs.tests.result == 'skipped' && needs.plan.outputs.client-passed == 'true')) ||
+            !(needs.server-unit-tests.result == 'success' || (needs.server-unit-tests.result == 'skipped' && needs.plan.outputs.server-unit-passed == 'true')) ||
+            !(needs.mobile-provider-tests.result == 'success' || (needs.mobile-provider-tests.result == 'skipped' && needs.plan.outputs.mobile-provider-passed == 'true')) ||
+            !(needs.backend-tests.result == 'success' || (needs.backend-tests.result == 'skipped' && needs.plan.outputs.backend-passed == 'true')) ||
+            (needs.distributions.result != 'success' && needs.plan.outputs.distributions != 'false') ||
+            (needs.self-hosted.result != 'success' && needs.plan.outputs.self-hosted-key != 'none') ||
+            !(needs.browser-tests.result == 'success' || (needs.browser-tests.result == 'skipped' && needs.plan.outputs.browser-passed == 'true')) ||
+            !(needs.live-start.result == 'success' || (needs.live-start.result == 'skipped' && needs.plan.outputs.live-start-passed == 'true')) ||
+            !(needs.browser.result == 'success' || (needs.browser.result == 'skipped' && needs.plan.outputs.browser-passed == 'true' && needs.plan.outputs.live-start-passed == 'true')) ||
+            !(needs.performance.result == 'success' || (needs.performance.result == 'skipped' && (github.event_name != 'pull_request' || needs.plan.outputs.draft-passed == 'true')))
+          }}
+        run: |
+          echo 'CI is blocked until all required jobs pass.'
+          exit 1
+
+      - name: Check out the marker action
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+
+      - name: Save pass markers
+        continue-on-error: true
+        uses: ./.github/actions/memex-save-markers
+        with:
+          plan: ${{ needs.plan.outputs.markers }}

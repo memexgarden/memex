@@ -1,0 +1,486 @@
+{
+  "compatibility": {
+    "dataset": "hero-preview-7719fcb6040dc43b82876227e46c4570f49cded01e2a17369d5a313be480092e",
+    "journeyVersion": "result-card-toggle-v2",
+    "browser": "145.0.7632.6",
+    "widths": [
+      1280,
+      390
+    ],
+    "repeats": 5,
+    "phases": [
+      "open",
+      "expand",
+      "collapse",
+      "scroll",
+      "return"
+    ],
+    "metrics": [
+      "commits",
+      "mounts",
+      "updates",
+      "unmounts",
+      "rowMeasurements",
+      "measuredRows",
+      "rowRemounts",
+      "layouts",
+      "styleRecalculations"
+    ]
+  },
+  "recorded": {
+    "head": "9f3da7c50d9a100142a5620933841164d3248b5f",
+    "platform": "linux-x64"
+  },
+  "medians": {
+    "1280/open/commits": {
+      "median": 126,
+      "min": 126,
+      "max": 127
+    },
+    "1280/open/mounts": {
+      "median": 1311,
+      "min": 1311,
+      "max": 1311
+    },
+    "1280/open/updates": {
+      "median": 436,
+      "min": 436,
+      "max": 436
+    },
+    "1280/open/unmounts": {
+      "median": 108,
+      "min": 108,
+      "max": 108
+    },
+    "1280/open/rowMeasurements": {
+      "median": 24,
+      "min": 24,
+      "max": 24
+    },
+    "1280/open/measuredRows": {
+      "median": 12,
+      "min": 12,
+      "max": 12
+    },
+    "1280/open/rowRemounts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "1280/open/layouts": {
+      "median": 31,
+      "min": 31,
+      "max": 32
+    },
+    "1280/open/styleRecalculations": {
+      "median": 76,
+      "min": 72,
+      "max": 78
+    },
+    "1280/expand/commits": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "1280/expand/mounts": {
+      "median": 14,
+      "min": 14,
+      "max": 14
+    },
+    "1280/expand/updates": {
+      "median": 48,
+      "min": 48,
+      "max": 48
+    },
+    "1280/expand/unmounts": {
+      "median": 7,
+      "min": 7,
+      "max": 7
+    },
+    "1280/expand/rowMeasurements": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "1280/expand/measuredRows": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "1280/expand/rowRemounts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "1280/expand/layouts": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "1280/expand/styleRecalculations": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "1280/collapse/commits": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "1280/collapse/mounts": {
+      "median": 7,
+      "min": 7,
+      "max": 7
+    },
+    "1280/collapse/updates": {
+      "median": 48,
+      "min": 48,
+      "max": 48
+    },
+    "1280/collapse/unmounts": {
+      "median": 14,
+      "min": 14,
+      "max": 14
+    },
+    "1280/collapse/rowMeasurements": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "1280/collapse/measuredRows": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "1280/collapse/rowRemounts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "1280/collapse/layouts": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "1280/collapse/styleRecalculations": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "1280/scroll/commits": {
+      "median": 221,
+      "min": 221,
+      "max": 222
+    },
+    "1280/scroll/mounts": {
+      "median": 3031,
+      "min": 3031,
+      "max": 3031
+    },
+    "1280/scroll/updates": {
+      "median": 2194,
+      "min": 2194,
+      "max": 2194
+    },
+    "1280/scroll/unmounts": {
+      "median": 3107,
+      "min": 3107,
+      "max": 3107
+    },
+    "1280/scroll/rowMeasurements": {
+      "median": 46,
+      "min": 46,
+      "max": 46
+    },
+    "1280/scroll/measuredRows": {
+      "median": 29,
+      "min": 29,
+      "max": 29
+    },
+    "1280/scroll/rowRemounts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "1280/scroll/layouts": {
+      "median": 52,
+      "min": 51,
+      "max": 56
+    },
+    "1280/scroll/styleRecalculations": {
+      "median": 78,
+      "min": 77,
+      "max": 83
+    },
+    "1280/return/commits": {
+      "median": 106,
+      "min": 105,
+      "max": 106
+    },
+    "1280/return/mounts": {
+      "median": 974,
+      "min": 974,
+      "max": 974
+    },
+    "1280/return/updates": {
+      "median": 580,
+      "min": 580,
+      "max": 580
+    },
+    "1280/return/unmounts": {
+      "median": 848,
+      "min": 848,
+      "max": 848
+    },
+    "1280/return/rowMeasurements": {
+      "median": 15,
+      "min": 15,
+      "max": 15
+    },
+    "1280/return/measuredRows": {
+      "median": 15,
+      "min": 15,
+      "max": 15
+    },
+    "1280/return/rowRemounts": {
+      "median": 16,
+      "min": 16,
+      "max": 16
+    },
+    "1280/return/layouts": {
+      "median": 17,
+      "min": 17,
+      "max": 19
+    },
+    "1280/return/styleRecalculations": {
+      "median": 38,
+      "min": 37,
+      "max": 38
+    },
+    "390/open/commits": {
+      "median": 114,
+      "min": 112,
+      "max": 115
+    },
+    "390/open/mounts": {
+      "median": 1032,
+      "min": 1032,
+      "max": 1032
+    },
+    "390/open/updates": {
+      "median": 1069,
+      "min": 1069,
+      "max": 1069
+    },
+    "390/open/unmounts": {
+      "median": 96,
+      "min": 96,
+      "max": 96
+    },
+    "390/open/rowMeasurements": {
+      "median": 27,
+      "min": 27,
+      "max": 27
+    },
+    "390/open/measuredRows": {
+      "median": 9,
+      "min": 9,
+      "max": 9
+    },
+    "390/open/rowRemounts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "390/open/layouts": {
+      "median": 36,
+      "min": 35,
+      "max": 37
+    },
+    "390/open/styleRecalculations": {
+      "median": 85,
+      "min": 84,
+      "max": 88
+    },
+    "390/expand/commits": {
+      "median": 3,
+      "min": 3,
+      "max": 3
+    },
+    "390/expand/mounts": {
+      "median": 14,
+      "min": 14,
+      "max": 14
+    },
+    "390/expand/updates": {
+      "median": 43,
+      "min": 43,
+      "max": 43
+    },
+    "390/expand/unmounts": {
+      "median": 61,
+      "min": 61,
+      "max": 61
+    },
+    "390/expand/rowMeasurements": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "390/expand/measuredRows": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "390/expand/rowRemounts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "390/expand/layouts": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "390/expand/styleRecalculations": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "390/collapse/commits": {
+      "median": 14,
+      "min": 14,
+      "max": 14
+    },
+    "390/collapse/mounts": {
+      "median": 61,
+      "min": 61,
+      "max": 61
+    },
+    "390/collapse/updates": {
+      "median": 63,
+      "min": 63,
+      "max": 63
+    },
+    "390/collapse/unmounts": {
+      "median": 14,
+      "min": 14,
+      "max": 14
+    },
+    "390/collapse/rowMeasurements": {
+      "median": 3,
+      "min": 3,
+      "max": 3
+    },
+    "390/collapse/measuredRows": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "390/collapse/rowRemounts": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "390/collapse/layouts": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "390/collapse/styleRecalculations": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "390/scroll/commits": {
+      "median": 240,
+      "min": 239,
+      "max": 241
+    },
+    "390/scroll/mounts": {
+      "median": 2937,
+      "min": 2937,
+      "max": 2937
+    },
+    "390/scroll/updates": {
+      "median": 2143,
+      "min": 2143,
+      "max": 2143
+    },
+    "390/scroll/unmounts": {
+      "median": 2445,
+      "min": 2445,
+      "max": 2445
+    },
+    "390/scroll/rowMeasurements": {
+      "median": 40,
+      "min": 40,
+      "max": 40
+    },
+    "390/scroll/measuredRows": {
+      "median": 28,
+      "min": 28,
+      "max": 28
+    },
+    "390/scroll/rowRemounts": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "390/scroll/layouts": {
+      "median": 61,
+      "min": 60,
+      "max": 63
+    },
+    "390/scroll/styleRecalculations": {
+      "median": 88,
+      "min": 88,
+      "max": 90
+    },
+    "390/return/commits": {
+      "median": 85,
+      "min": 85,
+      "max": 85
+    },
+    "390/return/mounts": {
+      "median": 674,
+      "min": 674,
+      "max": 674
+    },
+    "390/return/updates": {
+      "median": 564,
+      "min": 564,
+      "max": 564
+    },
+    "390/return/unmounts": {
+      "median": 1117,
+      "min": 1117,
+      "max": 1117
+    },
+    "390/return/rowMeasurements": {
+      "median": 11,
+      "min": 11,
+      "max": 11
+    },
+    "390/return/measuredRows": {
+      "median": 11,
+      "min": 11,
+      "max": 11
+    },
+    "390/return/rowRemounts": {
+      "median": 11,
+      "min": 11,
+      "max": 11
+    },
+    "390/return/layouts": {
+      "median": 15,
+      "min": 14,
+      "max": 16
+    },
+    "390/return/styleRecalculations": {
+      "median": 32,
+      "min": 31,
+      "max": 33
+    }
+  }
+}

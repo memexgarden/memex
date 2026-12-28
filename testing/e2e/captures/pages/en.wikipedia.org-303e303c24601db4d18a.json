@@ -1,0 +1,26 @@
+{
+  "provenance": {
+    "source": "https://en.wikipedia.org/w/index.php?oldid=1390736525",
+    "provider": "en.wikipedia.org",
+    "capturedAt": "2026-12-28T05:58:31.621Z",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://en.wikipedia.org/wiki/Photosynthesis?safemode=1",
+    "headers": {
+      "user-agent": "FixtureRecorder/1.0",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-language": "en",
+      "content-type": "text/html; charset=UTF-8",
+      "last-modified": "Mon, 28 Dec 2026 05:55:52 GMT"
+    },
+    "gzipBodyFile": "en.wikipedia.org-303e303c24601db4d18a.html.gz"
+  }
+}

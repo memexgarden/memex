@@ -1,0 +1,85 @@
+name: Rendering benchmark
+description: Measures dashboard rendering and saves evidence when hosted runs are enabled and a rendering input changed.
+runs:
+  using: composite
+  steps:
+    - name: Set up the pinned Node
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version-file: .nvmrc
+
+    # This step needs no install. It compares the branch with its merge base.
+    - name: Decide whether the benchmark runs
+      id: plan
+      shell: bash
+      run: node testing/performance/check.mjs --plan-hosted
+
+    - name: Select landing page evidence
+      id: landing
+      shell: bash
+      env:
+        UI_BASE: ${{ github.event.pull_request.base.sha }}
+      run: node scripts/dev/ui-plan.mjs
+
+    - name: Set up pnpm and install dependencies
+      if: ${{ steps.plan.outputs.run == 'true' || steps.landing.outputs.capture == 'true' }}
+      uses: ./.github/actions/setup-ci-deps
+      with:
+        save-cache: "false"
+
+    # Reuse main's React Compiler Babel cache so the benchmark bundle skips
+    # recompiling unchanged modules.
+    - name: Restore the React Compiler results of main
+      if: ${{ steps.plan.outputs.run == 'true' && github.run_attempt == 1 }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.cache/react-compiler-babel
+        key: react-compiler-${{ runner.os }}-${{ runner.arch }}-benchmark-${{ github.event.pull_request.head.sha || github.sha }}
+        restore-keys: |
+          react-compiler-${{ runner.os }}-${{ runner.arch }}-
+
+    # The Chromium of the root `playwright` package, which the baseline names.
+    # `test:browser:install` installs the one of the browser tests. This job
+    # runs only on pull requests, so it installs directly (~8s) without writing
+    # per-PR browser caches.
+    - name: Install the browser
+      if: ${{ steps.plan.outputs.run == 'true' || steps.landing.outputs.capture == 'true' }}
+      shell: bash
+      run: pnpm exec playwright install --only-shell chromium
+
+    - name: Run the benchmark
+      if: ${{ steps.plan.outputs.run == 'true' }}
+      shell: bash
+      run: node testing/performance/check.mjs --hosted
+
+    - name: Keep the evidence
+      if: ${{ always() && steps.plan.outputs.run == 'true' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: render-benchmark-${{ github.event.pull_request.head.sha }}
+        path: .cache/render-benchmark/passed.json
+        include-hidden-files: true
+        if-no-files-found: ignore
+
+    - name: Check the changed landing sections
+      if: steps.landing.outputs.capture == 'true'
+      shell: bash
+      env:
+        UI_BASE: ${{ github.event.pull_request.base.sha }}
+      run: node scripts/dev/verify-ui.mjs --changed --base "$UI_BASE"
+
+    - name: Keep the screenshots and measurements
+      if: always() && steps.landing.outputs.capture == 'true'
+      id: evidence
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: landing-evidence-${{ github.event.pull_request.head.sha }}
+        path: .cache/ui-evidence/landing/
+        if-no-files-found: error
+
+    - name: Link the comparison in the job summary
+      if: steps.evidence.outputs.artifact-url
+      shell: bash
+      env:
+        URL: ${{ steps.evidence.outputs.artifact-url }}
+      run: echo "[Landing screenshots and measurements]($URL)" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,4 @@
+When you share photos with Memex, starting a new share or switching accounts stops reading the photos of the previous one. Photos stay in the order you selected.
+If you retry a connection or switch back to Memex Cloud, the app now keeps track of the request even after the recovery screen closes.
+
+With a hardware keyboard, shortcuts that you saved with Space, Enter, an arrow key or an F key now work.

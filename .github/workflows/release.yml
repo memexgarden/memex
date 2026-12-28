@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      prepared_hash:
+        description: Native inputs already prepared by the calling release
+        required: false
+        type: string
+      sha:
+        description: Commit SHA on main to release (defaults to HEAD of main)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    permissions:
+      actions: write
+      contents: read
+      deployments: write
+      id-token: write
+      pull-requests: read
+    uses: ./.github/workflows/release-pipeline.yml
+    with:
+      sha: ${{ inputs.sha }}
+    secrets: inherit
+
+  prepare-native:
+    needs: release
+    if: ${{ !inputs.sha && vars.MEMEX_SELF_HOSTED_ENABLED == 'true' && needs.release.outputs.published_tag == '' }}
+    permissions:
+      contents: write
+      actions: write
+      deployments: read
+    uses: ./.github/workflows/release-native.yml
+    with:
+      prepared_hash: ${{ inputs.prepared_hash || '' }}
+
+  finalize-native:
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.published_tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the deployed self-hosted archive stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.published_tag }}
+        run: gh release edit "$TAG" --prerelease=false --latest=false
+
+  record-native:
+    needs: [release, finalize-native]
+    if: ${{ !cancelled() && needs.finalize-native.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.release.outputs.product_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+      - name: Record only a finalized archive still served by the live channel
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRODUCT_SHA: ${{ needs.release.outputs.product_sha }}
+          MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
+          MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
+          MEMEX_NATIVE_TAG: ${{ needs.release.outputs.published_tag }}
+        run: |
+          node scripts/deploy/release/self-hosted.mjs verify-tag
+          node scripts/deploy/release/ledger.mjs record --target self-hosted --hash "${MEMEX_NATIVE_TAG##*-}" --sha "$PRODUCT_SHA"

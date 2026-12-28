@@ -1,0 +1,12 @@
+{
+  "discover-actions": {
+    "source": "handlers/discover-actions.ts",
+    "handler": "discoverActions",
+    "options": "discoverActionsOptions"
+  },
+  "execute-action": {
+    "source": "handlers/execute-action.ts",
+    "handler": "executeAction",
+    "options": "executeActionOptions"
+  }
+}

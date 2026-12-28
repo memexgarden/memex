@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "source": "https://www.rfc-editor.org/rfc/rfc9309.html",
+    "provider": "www.rfc-editor.org",
+    "capturedAt": "2026-12-27T17:38:32.454Z",
+    "license": "https://trustee.ietf.org/license-info/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://www.rfc-editor.org/rfc/rfc9309.html",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "text/html"
+    },
+    "gzipBodyFile": "www.rfc-editor.org-9a4a67b4c18b55bdd17e.html.gz"
+  }
+}
