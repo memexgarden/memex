@@ -121,7 +121,7 @@ function setupEditor(options?: {
     bgModules,
     rpcTransport,
     createPluginFactories: createGlobalUIPluginFactories,
-    initialInputs: { closeTab: () => {} },
+    initialInputs: {},
   });
   globalLogic.addContentEntitiesToCache([video]);
   options?.prepare?.(globalLogic);

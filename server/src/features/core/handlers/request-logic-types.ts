@@ -4,10 +4,7 @@ import type {
   AgentRuntimeActionsLogicInterface,
   SavedContentByUrlLogicInterface,
 } from "../../agent-actions/types";
-import type {
-  AuthLogicInterface,
-  OffscreenOAuthDocumentLogicInterface,
-} from "../../auth/types";
+import type { AuthLogicInterface } from "../../auth/types";
 import type {
   AutoTaggingBackfillQueueLogicInterface,
   AutoTaggingLogicInterface,
@@ -60,7 +57,6 @@ export type RequestLogicWorkflows = {
   faviconWorkflow: RequestLogicWorkflow<FaviconFetcherLogicInterface>;
   mcpServerWorkflow: RequestLogicWorkflow<McpServerLogicInterface>;
   namedEntityFilterOptionsWorkflow: RequestLogicWorkflow<SearchNamedEntityFilterOptionsLogicInterface>;
-  offscreenOAuthWorkflow: RequestLogicWorkflow<OffscreenOAuthDocumentLogicInterface>;
   publicImageWorkflow: RequestLogicWorkflow<PublicImageLogicInterface>;
   savedContentByUrlWorkflow: RequestLogicWorkflow<SavedContentByUrlLogicInterface>;
   sharedInviteClaimWorkflow: RequestLogicWorkflow<ClaimSharedResourceInviteLogicInterface>;

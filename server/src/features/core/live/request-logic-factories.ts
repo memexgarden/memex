@@ -182,16 +182,6 @@ export function createNamedEntityFilterOptionsRequestLogic(): FunctionHandlerDep
   };
 }
 
-export function createOffscreenOAuthRequestLogic(): FunctionHandlerDeps["offscreenOAuthWorkflow"] {
-  return {
-    createLogic: async () => {
-      const { OffscreenOAuthDocumentLogic } =
-        await import("~/features/auth/logic/offscreen-oauth-document-logic");
-      return new OffscreenOAuthDocumentLogic();
-    },
-  };
-}
-
 export function createPublicImageRequestLogic(): FunctionHandlerDeps["publicImageWorkflow"] {
   return {
     createLogic: async (deps) => {

@@ -147,7 +147,6 @@ export async function setupImportProgressTest(options?: {
     rpcTransport,
     createPluginFactories: createGlobalUIPluginFactories,
     initialInputs: {
-      closeTab: () => {},
       disableSystemThemeDetection: true,
       skipStoredThemePreferenceRead: true,
     },

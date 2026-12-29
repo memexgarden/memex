@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type { OffscreenDocumentServiceInterface } from "../types";
 
 export class BrowserOffscreenDocumentService implements OffscreenDocumentServiceInterface {
@@ -29,11 +30,15 @@ export class BrowserOffscreenDocumentService implements OffscreenDocumentService
       .map((client) => client.url);
   }
 
-  async createDocument(path: string): Promise<void> {
-    await this.deps.browser.offscreen.createDocument({
-      url: path,
-      reasons: ["DOM_PARSER", "DOM_SCRAPING"],
-      justification: "Run extension DOM rendering and authentication services",
+  createDocument(path: string): Effect.Effect<void, unknown> {
+    return Effect.tryPromise({
+      try: () =>
+        this.deps.browser.offscreen.createDocument({
+          url: path,
+          reasons: ["DOM_PARSER", "DOM_SCRAPING"],
+          justification: "Render formulas in the DOM",
+        }),
+      catch: (error) => error,
     });
   }
 }

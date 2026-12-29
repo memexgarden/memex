@@ -292,6 +292,7 @@ export async function setupContentScriptLogicTest(options: {
   }
   return {
     logic,
+    logicRpcTransport,
     bgModules,
     user,
     calls,

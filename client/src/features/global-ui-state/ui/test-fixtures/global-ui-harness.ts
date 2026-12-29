@@ -150,7 +150,6 @@ export async function setupGlobalUILogicTest(options?: GlobalUIHarnessOptions) {
     ...(options?.pageHelperMode ? { pageHelperMode: true } : {}),
     disposeDemoContext: options?.disposeDemoContext,
     initialInputs: {
-      closeTab: () => {},
       disableSystemThemeDetection: true,
       skipStoredThemePreferenceRead: true,
       ...options?.initialInputs,
@@ -176,7 +175,6 @@ export async function setupGlobalUILogicTest(options?: GlobalUIHarnessOptions) {
     logger,
     services,
     bgModules,
-    logicRpcTransport,
   };
 }
 

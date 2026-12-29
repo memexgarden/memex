@@ -152,11 +152,6 @@ interface AuthBrowserTab {
   windowId: number;
 }
 
-export interface AuthBrowserWindow {
-  id?: number;
-  type?: string;
-}
-
 export type AuthBrowserTabMethod =
   "create" | "query" | "get" | "update" | "remove";
 
@@ -174,15 +169,9 @@ export interface AuthExtensionBrowserServiceInterface {
   hasWindowUpdate(): boolean;
   updateWindow(
     windowId: number,
-    params: { focused: boolean; drawAttention?: boolean },
+    params: { focused: boolean },
   ): Promise<unknown>;
-  hasWindowOpenedEvent(): boolean;
-  addWindowOpenedListener(listener: (window: AuthBrowserWindow) => void): void;
-  removeWindowOpenedListener(
-    listener: (window: AuthBrowserWindow) => void,
-  ): void;
   hasCompletedNavigationEvent(): boolean;
-  ensureOffscreenRuntime(): Promise<void>;
 }
 
 export interface ExtensionSessionLinkNavigationServiceInterface {

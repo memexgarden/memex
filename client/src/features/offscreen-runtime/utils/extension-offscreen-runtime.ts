@@ -1,3 +1,4 @@
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
 import type { OffscreenDocumentServiceInterface } from "../types";
 
 const EXTENSION_OFFSCREEN_RUNTIME_DOCUMENT_PATH = "offscreen-latex.html";
@@ -35,8 +36,8 @@ export async function ensureExtensionOffscreenRuntime(
         );
       }
       try {
-        await offscreen.createDocument(
-          EXTENSION_OFFSCREEN_RUNTIME_DOCUMENT_PATH,
+        await runBoundaryEffect(
+          offscreen.createDocument(EXTENSION_OFFSCREEN_RUNTIME_DOCUMENT_PATH),
         );
       } catch (error) {
         if (await hasExtensionOffscreenRuntime(offscreen)) {

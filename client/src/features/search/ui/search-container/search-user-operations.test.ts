@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import { expect, it, vi } from "vitest";
-import { withExpectedConsoleCalls } from "@app/common/features/core/utils/expected-console";
 import {
   holdCloudCalls,
   seedOwnNote,
@@ -101,21 +100,13 @@ it("tells the user that a shared link was not copied", async () => {
 }, 30_000);
 
 it("tells the user that the sign-in with X did not start", async () => {
-  const { logic, webExtAPIs, reportsOf, shownErrors } = await setupSearchApp();
+  const { logic, reportsOf, shownErrors } = await setupSearchApp();
   await logic.initialize();
-  vi.spyOn(webExtAPIs.runtime, "sendMessage").mockRejectedValue(failure());
-
-  await withExpectedConsoleCalls({
-    expectations: [
-      {
-        method: "error",
-        messageIncludes: "Error creating offscreen document",
-        minCalls: 2,
-        maxCalls: 2,
-      },
-    ],
-    run: () => logic.claimTwitterAccount(),
+  vi.spyOn(window.location, "assign").mockImplementation(() => {
+    throw failure();
   });
+
+  await logic.claimTwitterAccount();
 
   await expect
     .poll(() => reportsOf("claim-twitter"))

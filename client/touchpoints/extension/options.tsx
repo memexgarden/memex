@@ -172,9 +172,6 @@ const App = ({
   const inputs1 = {
     initialTheme:
       initialTheme ?? resolveUIThemePreference(DEFAULT_UI_THEME_PREFERENCE),
-    closeTab: () => {
-      window.close();
-    },
   };
   const { logic: globalLogic, state: globalState } = useLogic({
     LogicClass: OptionsScriptGlobalUILogic,

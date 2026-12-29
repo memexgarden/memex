@@ -85,18 +85,12 @@ import {
   updateStoredUserOnboardingPath,
   updateStoredUserSettings,
 } from "../utils/update-stored-user";
-import { ExtensionOAuthPlugin } from "./extension-oauth-plugin";
-import {
-  listenForExtensionOAuthResults,
-  requestExtensionOAuth,
-} from "../utils/extension-oauth";
 import { ExtensionSessionLinkPlugin } from "./extension-session-link-plugin";
 import { deleteAccount, signOut } from "../utils/end-session";
 import { UserInitializationPlugin } from "./user-initialization-plugin";
 type AuthBackgroundPlugins = {
   authSession: AuthSessionPlugin;
   currentUser: CurrentUserPlugin;
-  extensionOAuth: ExtensionOAuthPlugin;
   sessionLink: ExtensionSessionLinkPlugin;
   userInitialization: UserInitializationPlugin;
 };
@@ -168,9 +162,6 @@ export class AuthBackgroundLogic extends LogicWithRPC<
   async dismissSelfServeMigration() {
     return dismissSelfServeMigration(this.deps.services);
   }
-  async confirmAuth() {
-    this.plugins.extensionOAuth.resolve();
-  }
   markCurrentUserFeaturebaseSignedUp = async (): Promise<UserDoc | null> =>
     Effect.runPromise(
       markCurrentUserFeaturebaseSignedUp(this.operationContext()),
@@ -215,7 +206,6 @@ export class AuthBackgroundLogic extends LogicWithRPC<
     completeOAuthFromCallbackUrl: this.completeOAuthFromCallbackUrl,
     setCurrentUserEntitlements: this.setCurrentUserEntitlements,
     setCurrentUserEntitlementsInMemory: this.setCurrentUserEntitlementsInMemory,
-    confirmAuth: this.confirmAuth,
     waitForSync: this.waitForSync,
     resolveTwitterBotDashboardViewer: this.resolveTwitterBotDashboardViewer,
     claimTwitterBotAccount: this.claimTwitterBotAccount,
@@ -240,8 +230,6 @@ export class AuthBackgroundLogic extends LogicWithRPC<
     super({
       deps,
       initialState: {
-        pendingOAuthTabId: null,
-        pendingOAuthProvider: null,
         syncState: "pristine",
         migrationState: "idle",
       },
@@ -249,7 +237,6 @@ export class AuthBackgroundLogic extends LogicWithRPC<
         authSession: () => new AuthSessionPlugin(),
         currentUser: ({ currentUserCacheStorage }) =>
           new CurrentUserPlugin({ currentUserCacheStorage }),
-        extensionOAuth: () => new ExtensionOAuthPlugin(),
         sessionLink: () => new ExtensionSessionLinkPlugin(),
         userInitialization: (pluginDeps) =>
           new UserInitializationPlugin(pluginDeps),
@@ -268,9 +255,7 @@ export class AuthBackgroundLogic extends LogicWithRPC<
       logger: services.logger,
       userStorage: storage.user,
       errorHandling: services.errorHandling,
-      webExtension: services.webExtension,
       contentScriptRpcClient: this.deps.contentScriptRpcClient,
-      optionsScriptRpcClient: this.deps.optionsScriptRpcClient,
       extensionSessionLinkStorage: this.deps.extensionSessionLinkStorage,
       extensionBrowser: this.deps.extensionBrowser,
       getActiveBackendProfile: this.deps.getActiveBackendProfile,
@@ -281,16 +266,6 @@ export class AuthBackgroundLogic extends LogicWithRPC<
       events: this.events,
       callingTabId: this.rpcContext?.callingTabId,
       getCurrentAuthUser: () => this.getCurrentAuthUser(),
-      getPendingOAuth: () => ({
-        tabId: this.state.pendingOAuthTabId,
-        provider: this.state.pendingOAuthProvider,
-      }),
-      setPendingOAuth: ({ tabId, provider }) => {
-        this.setState({
-          pendingOAuthTabId: tabId,
-          pendingOAuthProvider: provider,
-        });
-      },
       setSyncState: (syncState) => {
         this.setState({ syncState });
       },
@@ -339,9 +314,6 @@ export class AuthBackgroundLogic extends LogicWithRPC<
   protected async onInitialize() {
     const runSignal = this.signal;
     this.registerCleanup(() => this.plugins.authSession.reset());
-    this.registerCleanup(
-      listenForExtensionOAuthResults(this.operationContext()),
-    );
     await Effect.runPromise(
       startAuthSession({
         ...this.operationContext(),
@@ -526,18 +498,12 @@ export class AuthBackgroundLogic extends LogicWithRPC<
     provider: OAuthProviderId,
     options?: OAuthRequestOptions,
   ): Promise<{
-    isNewUser?: boolean;
     url?: string;
   } | void> {
-    if (this.deps.isWebApp || this.deps.isObsidian) {
-      return this.deps.services.auth.signInWithOAuth(provider, options);
-      // In web mode, Memex Auth redirects the current window to the provider.
-      // Auth completion and user initialization happen on the callback round-trip
-      // through the auth listener of startAuthSession().
-    }
-    return Effect.runPromise(
-      requestExtensionOAuth(this.operationContext(), provider, options),
-    );
+    // Memex Auth redirects the current window to the provider. Auth completion
+    // and user initialization happen on the callback round-trip through the
+    // auth listener of startAuthSession().
+    return this.deps.services.auth.signInWithOAuth(provider, options);
   }
   linkOAuthIdentity(
     provider: OAuthProviderId,

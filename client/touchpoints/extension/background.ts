@@ -23,7 +23,6 @@ import type { ContentScriptRemoteInterface } from "@/features/core/live/content-
 import type { OptionsScriptRemoteInterface } from "@/features/core/live/options-script/types";
 import { trackExtensionActions } from "@/features/product-analytics/utils/track-extension-actions";
 import { setupBackgroundModules } from "@/features/core/live/background-worker/modules";
-import type { OffscreenDocumentServiceInterface } from "@/features/offscreen-runtime/types";
 import type { MemexBackendProfile } from "@/features/self-hosting/utils/profiles";
 import { setupOffscreenRuntime } from "@/features/core/live/services/background/offscreen-runtime";
 import { BackgroundContextType } from "@/features/core/live/background-worker/types";
@@ -112,10 +111,8 @@ const call = <A>(work: () => Promise<A>) =>
 /** Creates the services and modules, and answers the calls to them. */
 function setupBackground({
   backendProfile,
-  offscreenDocuments,
 }: {
   backendProfile: MemexBackendProfile;
-  offscreenDocuments: OffscreenDocumentServiceInterface;
 }): BackgroundContextType {
   const db = getDatabaseClient();
   const errorHandling = new BackgroundSentryErrorHandlingService({ logger });
@@ -192,7 +189,6 @@ function setupBackground({
   const modules = setupBackgroundModules({
     webExtAPIs: chrome,
     wakeEvents,
-    offscreenDocuments,
     services,
     storage,
     contentScriptRpcClient,
@@ -275,7 +271,7 @@ function exposeBackgroundGlobals(context: BackgroundContextType): void {
 const startBackground: Effect.Effect<void> = Effect.gen(function* () {
   void extensionStaticSyncToken;
   logRuntimeManifestDiagnostics();
-  const offscreenDocuments = yield* attempt(() =>
+  yield* attempt(() =>
     setupOffscreenRuntime({
       browser: chrome,
       registerLatexListener: setupOffscreenLatexRenderer,
@@ -293,9 +289,7 @@ const startBackground: Effect.Effect<void> = Effect.gen(function* () {
       storageKey: backendProfile.authStorageKey,
     }),
   );
-  const context = yield* attempt(() =>
-    setupBackground({ backendProfile, offscreenDocuments }),
-  );
+  const context = yield* attempt(() => setupBackground({ backendProfile }));
   const { modules, services } = context;
   yield* call(() => modules.errorHandling.initialize());
   // The start does not wait for the answer of the browser.

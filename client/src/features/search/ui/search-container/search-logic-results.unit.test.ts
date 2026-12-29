@@ -267,7 +267,6 @@ async function createSearchLogicHarness(options?: {
     rpcTransport,
     createPluginFactories: createGlobalUIPluginFactories,
     initialInputs: {
-      closeTab: () => {},
       disableSystemThemeDetection: true,
       skipStoredThemePreferenceRead: true,
     },

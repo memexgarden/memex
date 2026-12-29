@@ -458,9 +458,6 @@ async function createWebPlatformContext(
       disableSystemThemeDetection: options?.disableSystemThemeDetection,
       deferBootBundleUntilSearchSettled:
         shouldDeferBootBundleUntilSearchSettled,
-      closeTab: () => {
-        window.close();
-      },
     },
   });
   showReadOnlyDemoAccountOverlay = globalLogic.showReadOnlyDemoAccountOverlay;

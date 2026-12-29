@@ -27,19 +27,6 @@ export interface AuthLogicInterface {
   ): Effect.Effect<InitializeUserOutput, unknown>;
 }
 
-export type OffscreenOAuthRuntimeConfig = {
-  authOrigin: string;
-  publishableKey: string;
-  provider: string;
-  scopes: string;
-  /** The extension origins that may receive the result. */
-  parentOrigins: string[];
-};
-
-export interface OffscreenOAuthDocumentLogicInterface {
-  buildDocument(config: OffscreenOAuthRuntimeConfig): string;
-}
-
 export class InstanceAuthError extends Error {
   constructor(
     message: string,

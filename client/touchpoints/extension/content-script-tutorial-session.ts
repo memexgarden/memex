@@ -29,14 +29,8 @@ export function startTutorialSession({
       }),
     ),
   );
-  const confirmAuth = request(() => bgModules.auth.confirmAuth()).pipe(
-    logFailure((error) =>
-      logger.error("Failed to confirm tutorial auth", { error }),
-    ),
-  );
   return setup.pipe(
     Effect.andThen(Effect.ignore(initializeUser)),
-    Effect.andThen(Effect.ignore(confirmAuth)),
     Effect.ignore,
   );
 }

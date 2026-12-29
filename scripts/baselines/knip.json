@@ -132,11 +132,6 @@
         "server/services/database-setup/setup.mjs": {}
       }
     },
-    "server/src/features/auth/handlers/offscreen-oauth.ts": {
-      "files": {
-        "server/src/features/auth/handlers/offscreen-oauth.ts": {}
-      }
-    },
     "server/src/features/core/storage/read-query.ts": {
       "files": {
         "server/src/features/core/storage/read-query.ts": {}

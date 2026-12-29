@@ -256,7 +256,6 @@ it("signs in with the session of its own window only", async () => {
   );
   expect(page.sessionsTaken()).toBe(1);
   expect(opened!.closed).toBe(true);
-  expect(page.trace).not.toContain("offscreen.ensure");
 });
 
 it("says that the window closed, after a short wait for the sign-in link", async () => {

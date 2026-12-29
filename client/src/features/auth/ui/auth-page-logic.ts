@@ -340,7 +340,7 @@ export class AuthPageLogic extends Logic<
         }),
         ...(skipBrowserRedirect && { skipBrowserRedirect }),
       };
-      // The person can need minutes. The offscreen page limits the wait.
+      // The person can need minutes.
       const noLimit = { timeoutMs: 0 };
       return user?.isAnonymous
         ? auth.linkOAuthIdentity(

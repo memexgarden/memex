@@ -1,4 +1,3 @@
-import type { OffscreenDocumentServiceInterface } from "@/features/offscreen-runtime/types";
 import type { ContentScriptRemoteInterface } from "@/features/core/live/content-script/types";
 import type { OptionsScriptRemoteInterface } from "@/features/core/live/options-script/types";
 import type { RemoteClient } from "@/features/web-extension-rpc/utils/web-extension-rpc";
@@ -24,7 +23,6 @@ export interface BackgroundModuleDeps {
   optionsScriptRpcClient: RemoteClient<OptionsScriptRemoteInterface>;
   disableExtensionAuthSync?: boolean;
   composerService?: ComposerServiceInterface;
-  offscreenDocuments?: OffscreenDocumentServiceInterface;
 }
 
 /**

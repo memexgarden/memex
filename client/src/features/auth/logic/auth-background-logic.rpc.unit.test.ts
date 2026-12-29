@@ -117,20 +117,4 @@ describe("AuthBackgroundLogic over RPC with a calling tab", () => {
     expect(reply.result).toMatchObject({ id: "a", isNewUser: true });
     expect(t.trace).toContain("log.error Failed to redirect to tutorial");
   });
-
-  it("requestOAuth signs in for the calling tab", async () => {
-    const t = createAuthBackground({ users: [userDoc("a")] });
-    await t.logic.initialize();
-    const reply = requestFromTab(t.logic, 42)("requestOAuth", ["google"]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.logic.state.pendingOAuthTabId).toBe(42);
-    t.server.signInAs = newUser;
-    t.sendOAuthResult({
-      type: "MEMEX_OFFSCREEN_AUTH_RESULT",
-      provider: "google",
-      credential: session(),
-    });
-    expect((await reply).result).toEqual({ isNewUser: true });
-    expect(redirects(t.trace)).toHaveLength(1);
-  });
 });

@@ -213,15 +213,6 @@ describe("global UI cleanup of listeners", () => {
     expect(events).not.toContainEqual({ type: "queuedSavesReplayed" });
   });
 
-  it("stops serving its remote interface", async () => {
-    const harness = await setupLoadedGlobalUILogicTest();
-    expect(harness.logicRpcTransport.registry.size).toBeGreaterThan(0);
-
-    await harness.globalLogic.cleanup();
-
-    expect(harness.logicRpcTransport.registry.size).toBe(0);
-  });
-
   it("stops the save notification timer", async () => {
     const harness = await setupLoadedGlobalUILogicTest();
     vi.useFakeTimers();

@@ -80,10 +80,6 @@ export interface AuthServiceInterface {
     method: AuthMethod,
     context?: AuthSignupContext,
   ): Promise<AuthUser & { accessToken?: string }>;
-  loginWithOAuth(
-    providerId: OAuthProviderId,
-    payload: AuthSessionPayload,
-  ): Promise<AuthUser & { accessToken?: string }>;
   fetchSignInMethodsForEmail(email: string): Promise<string[]>;
   sendPasswordResetEmail(email: string): Promise<void>;
   /** Fails without a change when `userId` is not the signed-in account. */

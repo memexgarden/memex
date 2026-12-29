@@ -117,7 +117,6 @@ import {
   createFaviconRequestLogic,
   createMcpServerRequestLogic,
   createNamedEntityFilterOptionsRequestLogic,
-  createOffscreenOAuthRequestLogic,
   createPublicImageRequestLogic,
   createSavedContentByUrlRequestLogic,
   createSharedInviteClaimRequestLogic,
@@ -251,7 +250,6 @@ export function createBackendWorkflows(
     mcpServerWorkflow: createMcpServerRequestLogic(),
     namedEntityFilterOptionsWorkflow:
       createNamedEntityFilterOptionsRequestLogic(),
-    offscreenOAuthWorkflow: createOffscreenOAuthRequestLogic(),
     publicImageWorkflow: createPublicImageRequestLogic(),
     savedContentByUrlWorkflow: createSavedContentByUrlRequestLogic(),
     sharedInviteClaimWorkflow: createSharedInviteClaimRequestLogic(),

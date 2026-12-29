@@ -4,7 +4,6 @@ import { cacheRead } from "@/features/core/utils/cache-read";
 import { getUIFrontendRuntime } from "@/features/core/live/ui/frontend-app-runtime";
 import type { HighlightUserBubbleContext } from "@/features/annotations/types";
 import type { ExtUICapabilities } from "@/features/core/live/ui/ui-capabilities";
-import { isEmulator } from "@/features/core/utils/env";
 import type { OptionsScriptEvent } from "@/features/core/live/options-script/events";
 import type { OptionsScriptRemoteInterface } from "@/features/core/live/options-script/types";
 import type { SaveContentUnsavedReference } from "@app/common/features/page-interactions/handlers/types";
@@ -38,9 +37,7 @@ export interface Dependencies extends ExtUIDependencies {
   uiCapabilities?: ExtUICapabilities;
 }
 
-export interface Props extends ExtUIProps {
-  closeTab: () => void;
-}
+export interface Props extends ExtUIProps {}
 
 type PdfUnsavedReferenceProvider =
   Effect.Effect<SaveContentUnsavedReference | undefined, unknown> | undefined;
@@ -339,22 +336,5 @@ export class OptionsScriptGlobalUILogic extends BaseGlobalUILogic<
 
   remoteInterface: OptionsScriptRemoteInterface = {
     events: this.events,
-    auth: {
-      handleOAuthSuccess: async (params: {
-        newUserLandingUrl: string | null;
-      }) => {
-        if (
-          params.newUserLandingUrl != null &&
-          !isEmulator(this.deps.services.runtimeConfig)
-        ) {
-          window.location.href = params.newUserLandingUrl;
-        } else {
-          this.currentInputs.closeTab();
-        }
-      },
-      handleOAuthError: async (providerId, error) => {
-        // TODO: Do something. e.g., display an error message to the user.
-      },
-    },
   };
 }

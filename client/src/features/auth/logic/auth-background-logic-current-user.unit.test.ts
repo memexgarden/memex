@@ -26,8 +26,6 @@ describe("AuthBackgroundLogic start", () => {
     await t.logic.initialize();
     expect(t.trace).toEqual(["cache.remove", "event null false"]);
     expect(t.logic.state).toEqual({
-      pendingOAuthTabId: null,
-      pendingOAuthProvider: null,
       syncState: "success",
       migrationState: "idle",
     });
@@ -124,10 +122,8 @@ describe("AuthBackgroundLogic auth changes", () => {
     const t = createAuthBackground({ signedInAs: authUser("a") });
     await t.logic.initialize();
     expect(t.authListeners.handlers.size).toBe(1);
-    expect(t.runtimeMessages.handlers.size).toBe(1);
     await t.logic.cleanup();
     expect(t.authListeners.handlers.size).toBe(0);
-    expect(t.runtimeMessages.handlers.size).toBe(0);
   });
 });
 

@@ -296,7 +296,6 @@ async function setupShortsPage(
       rpcTransport: bgTransport,
       createPluginFactories: createGlobalUIPluginFactories,
       initialInputs: {
-        closeTab: () => {},
         disableSystemThemeDetection: true,
         skipStoredThemePreferenceRead: true,
       },

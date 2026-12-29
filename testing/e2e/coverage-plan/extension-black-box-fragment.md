@@ -68,7 +68,7 @@
     },
     "offscreen-runtime": {
       "status": "not-applicable",
-      "reason": "Offscreen document for LaTeX and OAuth start; covered by its consumers."
+      "reason": "Offscreen document for LaTeX; covered by its consumers."
     },
     "indexed-db": {
       "status": "not-applicable",

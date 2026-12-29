@@ -1,6 +1,5 @@
 import type {
   AuthBrowserTabMethod,
-  AuthBrowserWindow,
   AuthExtensionBrowserServiceInterface,
 } from "./types";
 
@@ -8,13 +7,8 @@ export class AuthExtensionBrowserService implements AuthExtensionBrowserServiceI
   constructor(
     private readonly deps: {
       browser: typeof chrome;
-      ensureOffscreenRuntime: () => Promise<void>;
     },
   ) {}
-
-  ensureOffscreenRuntime(): Promise<void> {
-    return this.deps.ensureOffscreenRuntime();
-  }
 
   hasTabs(): boolean {
     return Boolean(this.deps.browser.tabs);
@@ -48,31 +42,8 @@ export class AuthExtensionBrowserService implements AuthExtensionBrowserServiceI
     return Boolean(this.deps.browser.windows?.update);
   }
 
-  updateWindow(
-    windowId: number,
-    params: { focused: boolean; drawAttention?: boolean },
-  ) {
+  updateWindow(windowId: number, params: { focused: boolean }) {
     return this.deps.browser.windows.update(windowId, params);
-  }
-
-  hasWindowOpenedEvent(): boolean {
-    return Boolean(this.deps.browser.windows?.onCreated);
-  }
-
-  addWindowOpenedListener(listener: (window: AuthBrowserWindow) => void): void {
-    this.deps.browser.windows.onCreated.addListener(listener);
-  }
-
-  removeWindowOpenedListener(
-    listener: (window: AuthBrowserWindow) => void,
-  ): void {
-    const windows = this.deps.browser.windows;
-    if (windows) {
-      // chrome-types uses the addListener signature as the callback type.
-      const onCreated = windows.onCreated as typeof windows.onCreated &
-        Pick<chrome.events.Event<typeof listener>, "removeListener">;
-      onCreated.removeListener(listener);
-    }
   }
 
   hasCompletedNavigationEvent(): boolean {

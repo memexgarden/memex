@@ -307,11 +307,6 @@ export class AuthService implements AppAuthServiceInterface {
         body: { token, password },
       });
     };
-  loginWithOAuth: AppAuthServiceInterface["loginWithOAuth"] = async (
-    _providerId,
-    payload,
-  ) => this.loginWithCustomToken(payload);
-
   fetchSignInMethodsForEmail: AppAuthServiceInterface["fetchSignInMethodsForEmail"] =
     async (_email) => [];
   sendPasswordResetEmail: AppAuthServiceInterface["sendPasswordResetEmail"] =

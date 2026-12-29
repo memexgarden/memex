@@ -131,7 +131,6 @@ export interface AuthBackgroundRemoteInterface extends BackgroundModuleRemoteInt
     options?: OAuthRequestOptions,
     rpcOptions?: RpcCallOptions,
   ): Promise<{
-    isNewUser?: boolean;
     url?: string;
   } | void>;
   /** Fails without a request when `userId` is not the signed-in account. */
@@ -173,7 +172,6 @@ export interface AuthBackgroundRemoteInterface extends BackgroundModuleRemoteInt
     userId: string,
     entitlements: UsageEntitlement | null,
   ): Promise<void>;
-  confirmAuth(): Promise<void>;
   waitForSync(): Promise<void>;
   resolveTwitterBotDashboardViewer(params: {
     tid: string;
@@ -215,27 +213,9 @@ export interface AuthBackgroundRemoteInterface extends BackgroundModuleRemoteInt
   } | null>;
 }
 export interface AuthBackgroundState {
-  pendingOAuthTabId: number | null;
-  pendingOAuthProvider: OAuthProviderId | null;
   syncState: "pristine" | "running" | "success" | "error" | "timeout";
   migrationState: "idle" | "migrating" | "complete" | "error";
 }
-export type OffscreenAuthResponseMessage =
-  | {
-      type: "MEMEX_OFFSCREEN_AUTH_RESULT";
-      requestId: string;
-      provider: OAuthProviderId;
-      credential: AuthSessionPayload;
-    }
-  | {
-      type: "MEMEX_OFFSCREEN_AUTH_ERROR";
-      requestId: string;
-      provider: OAuthProviderId;
-      error: {
-        code?: string | null;
-        message?: string | null;
-      };
-    };
 export interface ConnectInstanceApprovalBackgroundRemoteInterface {
   approve(request: ConnectSelfHostedInstanceRequest): void;
   revoke(request: ConnectSelfHostedInstanceRequest): void;

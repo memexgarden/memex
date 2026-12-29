@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { expect, it, vi } from "vitest";
 import { ConsoleLoggerService } from "@app/common/features/core/services/console-logger-service";
-import { settle } from "@/features/auth/utils/test-auth-background";
 import { setupAuthAccounts } from "@/features/auth/utils/test-auth-accounts";
 import { TutorialBackgroundLogic } from "@/features/tutorial/logic/tutorial-background-logic";
 import { startTutorialSession } from "./content-script-tutorial-session";
@@ -19,18 +18,10 @@ async function setup() {
     Effect.runPromise(
       startTutorialSession({ bgModules: { auth: logic, tutorial }, logger }),
     );
-  // The confirmation ends a sign-in that waits for the page of its provider.
-  let isConfirmed = false;
-  void logic.requestOAuth("google").then(
-    () => (isConfirmed = true),
-    () => undefined,
-  );
-  await settle();
   return {
     ...accounts,
     logError,
     start,
-    isConfirmed: () => isConfirmed,
     /** The server makes the user entries, so only the request is visible here. */
     entryRequests: () =>
       outside.trace.filter((entry) =>
@@ -48,11 +39,10 @@ it("opens a guest session and requests its user entries", async () => {
   expect(t.entryRequests()).toEqual([
     expect.stringContaining(t.guest.access_token),
   ]);
-  expect(t.isConfirmed()).toBe(true);
   expect(t.logError).not.toHaveBeenCalled();
 }, 30_000);
 
-it("keeps and confirms the session when the user entries cannot be made", async () => {
+it("keeps the session when the user entries cannot be made", async () => {
   const t = await setup();
   const error = new Error("offline");
   t.outside.failures.set("function.initialize-user", error);
@@ -60,7 +50,6 @@ it("keeps and confirms the session when the user entries cannot be made", async 
   await t.start();
 
   expect((await t.usedAccounts()).session).toBe(t.guest.user.id);
-  expect(t.isConfirmed()).toBe(true);
   expect(t.logError).toHaveBeenCalledExactlyOnceWith(
     "Failed to initialize tutorial user storage entries",
     { error },
@@ -78,6 +67,5 @@ it("starts the page without a session when its request fails", async () => {
 
   expect((await t.usedAccounts()).session).toBeUndefined();
   expect(t.entryRequests()).toEqual([]);
-  expect(t.isConfirmed()).toBe(false);
   expect(t.logError).toHaveBeenCalledOnce();
 }, 30_000);

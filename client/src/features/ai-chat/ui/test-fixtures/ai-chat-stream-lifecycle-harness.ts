@@ -409,7 +409,6 @@ export async function setupChatStreamLifecycleTest(options?: {
     rpcTransport,
     createPluginFactories: createGlobalUIPluginFactories,
     initialInputs: {
-      closeTab: () => {},
       disableSystemThemeDetection: true,
       skipStoredThemePreferenceRead: true,
     },

@@ -2,6 +2,7 @@ import type {
   AuthServiceInterface,
   AuthSessionPayload,
   AuthUser,
+  OAuthProviderId,
 } from "./types";
 
 export interface MockUser {
@@ -60,9 +61,7 @@ export class TestAuthService implements AuthServiceInterface {
       return mockUser;
     };
 
-  loginWithOAuth: AuthServiceInterface["loginWithOAuth"] = async (
-    providerId,
-  ) => {
+  private signInWithProvider(providerId: OAuthProviderId): void {
     const mockUser: MockUser = {
       uid: `mock-uid-${providerId}-${Date.now()}`,
       isAnonymous: false,
@@ -73,9 +72,7 @@ export class TestAuthService implements AuthServiceInterface {
     };
 
     this.setCurrentUser(mockUser);
-
-    return mockUser;
-  };
+  }
 
   fetchSignInMethodsForEmail: AuthServiceInterface["fetchSignInMethodsForEmail"] =
     async (email) => {
@@ -111,27 +108,13 @@ export class TestAuthService implements AuthServiceInterface {
   signInWithOAuth: AuthServiceInterface["signInWithOAuth"] = async (
     providerId,
   ) => {
-    await this.loginWithOAuth(providerId, {
-      accessToken: "mock-token",
-      refreshToken: "mock-refresh-token",
-      expiresAt: null,
-      tokenType: "bearer",
-      providerToken: null,
-      providerRefreshToken: null,
-    });
+    this.signInWithProvider(providerId);
   };
 
   linkOAuthIdentity: AuthServiceInterface["linkOAuthIdentity"] = async (
     providerId,
   ) => {
-    await this.loginWithOAuth(providerId, {
-      accessToken: "mock-token",
-      refreshToken: "mock-refresh-token",
-      expiresAt: null,
-      tokenType: "bearer",
-      providerToken: null,
-      providerRefreshToken: null,
-    });
+    this.signInWithProvider(providerId);
   };
 
   completeOAuthFromCallbackUrl: AuthServiceInterface["completeOAuthFromCallbackUrl"] =

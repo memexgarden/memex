@@ -32,7 +32,7 @@ Source: `client/touchpoints/extension/manifest.json`.
 | PDF | A PDF tab or a PDF.js page (`file=`) shows an "Open in Memex" button (`content-script-pdf-prompt.tsx`). Toolbar action on a PDF tab → the same Memex reader `/read/<url>?contentType=pdf` (web app content-viewer). | `content-script-standby.ts` `offerPdf`; `extension-action-navigation.ts` | Page button: yes, in a shadow root on the page. Action click: `extension.clickToolbarButton()`. |
 | Memex web-app pages | content script mounts only bridges there: `#memex-installed` marker, command bridge, self-uninstall bridge, self-hosted pairing bridge | `content-script-shared.ts:208-270` | Indirectly (web app detects the extension). |
 | Install / update | `runtime.onInstalled` install → opens `/auth?<onboarding>=1`; update → `simulateUpdate`; old tabs show "Reload / Enable Auto Mode" notice (`in-page-ui/ui/sidebar/index.tsx:1414`) | | Install: yes (first launch of a fresh profile). Update: harness reloads the extension (`chrome.runtime.reload()` from the worker) as a prerequisite. |
-| Offscreen document | `offscreen-latex.html`: LaTeX render + OAuth start (`MEMEX_OFFSCREEN_AUTH_START`) | `offscreen-runtime/utils/extension-offscreen-runtime.ts` | Not user-facing; covered through LaTeX/OAuth consumers. |
+| Offscreen document | `offscreen-latex.html`: LaTeX render | `offscreen-runtime/utils/extension-offscreen-runtime.ts` | Not user-facing; covered through its LaTeX consumers. |
 
 ### Accessible-name gaps found (product fix needed before black-box tests)
 
@@ -442,8 +442,8 @@ Stability: not-applicable (internal transport; protected by every extension work
 
 ## offscreen-runtime (client/src/features/offscreen-runtime)
 
-Surfaces: not user-facing (offscreen document for LaTeX rendering and OAuth start)
-Stability: not-applicable (covered by its consumers: LaTeX in notes/AI chat and OAuth sign-in)
+Surfaces: not user-facing (offscreen document for LaTeX rendering)
+Stability: not-applicable (covered by its consumers: LaTeX in notes and AI chat)
 
 ## indexed-db (client/src/features/indexed-db)
 

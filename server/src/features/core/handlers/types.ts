@@ -400,7 +400,6 @@ export type FunctionHandlerDeps = {
   faviconWorkflow: RequestLogicWorkflows["faviconWorkflow"];
   mcpServerWorkflow: RequestLogicWorkflows["mcpServerWorkflow"];
   namedEntityFilterOptionsWorkflow: RequestLogicWorkflows["namedEntityFilterOptionsWorkflow"];
-  offscreenOAuthWorkflow: RequestLogicWorkflows["offscreenOAuthWorkflow"];
   publicImageWorkflow: RequestLogicWorkflows["publicImageWorkflow"];
   savedContentByUrlWorkflow: RequestLogicWorkflows["savedContentByUrlWorkflow"];
   sharedInviteClaimWorkflow: RequestLogicWorkflows["sharedInviteClaimWorkflow"];

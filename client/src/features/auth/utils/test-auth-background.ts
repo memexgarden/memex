@@ -6,24 +6,13 @@ import type { UserDoc } from "@app/common/features/users/types";
 import { AccountChangedError } from "@/features/core/utils/require-current-account";
 import type { BrowserStorageArea } from "@/features/local-storage/storage/types";
 import { AuthBackgroundLogic } from "../logic/auth-background-logic";
-import type {
-  AuthBackgroundEvent,
-  Deps,
-  OffscreenAuthResponseMessage,
-} from "../logic/types";
-import type {
-  AuthBrowserTabMethod,
-  AuthBrowserWindow,
-} from "../services/types";
+import type { AuthBackgroundEvent, Deps } from "../logic/types";
+import type { AuthBrowserTabMethod } from "../services/types";
 import { AuthExtensionSessionLinkStorage } from "../storage/auth-extension-session-link-storage";
 import { AuthStorage } from "../storage/auth-storage";
 import { AuthCurrentUserCacheStorage } from "../storage/auth-current-user-cache-storage";
 
 export type TestAuthUser = AuthUser & { accessToken?: string };
-type WithoutRequestId<Message> = Message extends { requestId: string }
-  ? Omit<Message, "requestId"> & { requestId?: string }
-  : never;
-type OAuthResult = WithoutRequestId<OffscreenAuthResponseMessage>;
 type TestTab = {
   id?: number;
   url?: string;
@@ -144,10 +133,6 @@ export function createAuthBackground(options: AuthBackgroundTestOptions = {}) {
     functionResults: {} as Record<string, unknown>,
   };
   const authListeners = new Listeners<[AuthUser | null]>();
-  const runtimeMessages = new Listeners<[OffscreenAuthResponseMessage]>();
-  /** The offscreen page knows the request that it got last. */
-  const offscreen = { requestId: "" };
-  const windowsOpened = new Listeners<[AuthBrowserWindow]>();
 
   const signIn = async (name: string, detail?: string) => {
     await call(name, detail);
@@ -214,8 +199,6 @@ export function createAuthBackground(options: AuthBackgroundTestOptions = {}) {
       signIn("auth.signInAnonymously", params ? JSON.stringify(params) : ""),
     loginWithCustomToken: (payload: AuthSessionPayload) =>
       signIn("auth.loginWithCustomToken", payload.accessToken),
-    loginWithOAuth: (provider: string) =>
-      signIn("auth.loginWithOAuth", provider),
     completeOAuthFromCallbackUrl: async (url: string) => {
       const user = await signIn("auth.completeOAuthFromCallbackUrl", url);
       return { ...completedSession(), user };
@@ -320,12 +303,7 @@ export function createAuthBackground(options: AuthBackgroundTestOptions = {}) {
     hasWindowUpdate: () => true,
     updateWindow: (windowId, params) =>
       call("windows.update", `${windowId} ${JSON.stringify(params)}`),
-    hasWindowOpenedEvent: () => true,
-    addWindowOpenedListener: (listener) => void windowsOpened.add(listener),
-    removeWindowOpenedListener: (listener) =>
-      void windowsOpened.handlers.delete(listener),
     hasCompletedNavigationEvent: () => options.sessionLink === true,
-    ensureOffscreenRuntime: () => call("offscreen.ensure"),
   };
 
   const report = (name: string) => (error: unknown, context?: unknown) => {
@@ -344,18 +322,6 @@ export function createAuthBackground(options: AuthBackgroundTestOptions = {}) {
       logger: { error: report("log.error"), warn: report("log.warn") },
       errorHandling: { captureError: report("capture") },
       crypto: { randomBytes: (size: number) => new Uint8Array(size).fill(171) },
-      webExtension: {
-        addRuntimeMessageListener: runtimeMessages.add,
-        sendRuntimeMessage: async ({
-          message: { requestId, ...message },
-        }: {
-          message: { requestId: string };
-        }) => {
-          offscreen.requestId = requestId;
-          await call("runtime.send", JSON.stringify(message));
-          return { ok: true };
-        },
-      },
     },
     storage: {
       auth: new AuthStorage({
@@ -437,14 +403,6 @@ export function createAuthBackground(options: AuthBackgroundTestOptions = {}) {
         ) => call("content.entitlements", `${tabId} ${value?.status ?? null}`),
       },
     }),
-    optionsScriptRpcClient: ({ tabId }: { tabId: number }) => ({
-      auth: {
-        handleOAuthSuccess: (result: unknown) =>
-          call("options.oauthSuccess", `${tabId} ${JSON.stringify(result)}`),
-        handleOAuthError: (provider: string, error: { message: string }) =>
-          call("options.oauthError", `${tabId} ${provider} ${error.message}`),
-      },
-    }),
     getActiveBackendProfile: options.getActiveBackendProfile,
     disableExtensionAuthSync: options.sessionLink !== true,
     isWebApp: options.isWebApp ?? false,
@@ -472,12 +430,6 @@ export function createAuthBackground(options: AuthBackgroundTestOptions = {}) {
     failures,
     tabs,
     authListeners,
-    runtimeMessages,
-    windowsOpened,
-    offscreen,
-    /** The offscreen page answers the request that it got last. */
-    sendOAuthResult: (message: OAuthResult) =>
-      runtimeMessages.send({ requestId: offscreen.requestId, ...message }),
     /** Makes each later call of `name` wait until the returned function runs. */
     hold(name: string) {
       const gate = Promise.withResolvers<void>();

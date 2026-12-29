@@ -69,7 +69,7 @@ const PAGE = `
   const globalLogic = new OptionsScriptGlobalUILogic({
     services, bgModules, rpcTransport,
     createPluginFactories: createGlobalUIPluginFactories,
-    initialInputs: { closeTab: () => {} },
+    initialInputs: {},
   });
   const { events } = globalLogic;
 

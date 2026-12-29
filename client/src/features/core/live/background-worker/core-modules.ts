@@ -6,7 +6,6 @@ import {
   createKindleImportServices,
 } from "@/features/core/live/create-kindle-background-dependencies";
 import { AuthBackgroundLogic } from "@/features/auth/logic/auth-background-logic";
-import { setupOffscreenRuntime } from "@/features/core/live/services/background/offscreen-runtime";
 import { SettingsBackgroundLogic } from "@/features/settings/logic/settings-background-logic";
 import { ChromeExtensionManagementService } from "@/features/settings/services/chrome-extension-management-service";
 import { SettingsLocalStorage } from "@/features/settings/storage/settings-local-storage";
@@ -37,7 +36,6 @@ import { UserProfileBackgroundLogic } from "@/features/user-profile/logic/user-p
 import { LibraryResourcesBackgroundLogic } from "@/features/library-resources/logic/library-resources-background-logic";
 import { AuthExtensionSessionLinkStorage } from "@/features/auth/storage/auth-extension-session-link-storage";
 import { AuthExtensionBrowserService } from "@/features/auth/services/auth-extension-browser-service";
-import { ensureExtensionOffscreenRuntime } from "@/features/offscreen-runtime/utils/extension-offscreen-runtime";
 import { AuthCurrentUserCacheStorage } from "@/features/auth/storage/auth-current-user-cache-storage";
 import { EXPERIMENTAL_COVERAGE_RANKING_SETTING_KEY } from "@app/common/features/search/utils";
 
@@ -51,15 +49,10 @@ export function setupCoreBackgroundModules(
   const skipExtensionSetup = Boolean(
     import.meta.env.VITE_IS_WEB_APP || import.meta.env.VITE_IS_OBSIDIAN,
   );
-  const offscreenDocuments =
-    deps.offscreenDocuments ??
-    setupOffscreenRuntime({ browser: deps.webExtAPIs });
   const auth = new AuthBackgroundLogic({
     ...deps,
     extensionBrowser: new AuthExtensionBrowserService({
       browser: deps.webExtAPIs,
-      ensureOffscreenRuntime: () =>
-        ensureExtensionOffscreenRuntime(offscreenDocuments),
     }),
     extensionSessionLinkStorage: new AuthExtensionSessionLinkStorage({
       storage: deps.webExtAPIs.storage.local,
