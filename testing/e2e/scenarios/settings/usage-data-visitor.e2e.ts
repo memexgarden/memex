@@ -71,7 +71,7 @@ describe("usage data of a visitor who creates an account", () => {
       layout: true,
     });
     await browser.setViewport({ width: 1280, height: 720 });
-    await settings.goto();
+    await settings.openFromDashboard();
     await settings.openPage("Account");
     await expect(usageData.allowInSettings).toBeVisible();
     await evidence.capture("connected-setting", settings.dialog, {
@@ -144,7 +144,7 @@ describe("usage data of a visitor who creates an account", () => {
       .toBe("granted");
     await dashboard.goto();
     await expect(dashboard.card(page.title!)).toBeVisible({ timeout: 30_000 });
-    await settings.goto();
+    await settings.openFromDashboard();
     await settings.openPage("Account");
     // The app has read the answer then.
     await expect(settings.switchNamed("Help improve Memex")).toBeChecked();

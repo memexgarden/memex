@@ -32,6 +32,12 @@ export class SettingsPageObject {
     await this.openFromAccountMenu();
   }
 
+  /** For hosted Memex, where "/" is the website and has no account menu. */
+  async openFromDashboard(): Promise<void> {
+    await this.#appShell.openAddress("/dashboard");
+    await this.openFromAccountMenu();
+  }
+
   async openFromAccountMenu(): Promise<void> {
     await this.#appShell.openAccountMenu();
     await this.#screen

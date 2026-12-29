@@ -116,7 +116,7 @@ describe("usage data of hosted Memex", () => {
     await expect
       .poll(() => sent.recordedPaths(), { timeout: 30_000 })
       .toContain("/read/:hidden");
-    await settings.goto();
+    await settings.openFromDashboard();
     await settings.openPage("Account");
     await expect
       .poll(() => sent.names(), { timeout: 30_000 })
@@ -156,7 +156,7 @@ describe("usage data of hosted Memex", () => {
     await expect(notes.note(NOTE)).toBeVisible({
       timeout: 30_000,
     });
-    await settings.goto();
+    await settings.openFromDashboard();
     await settings.search("tracking");
     await settings.searchResult("Help improve Memex Account").click();
     await expect(choice).not.toBeChecked();
@@ -304,7 +304,7 @@ describe("usage data of hosted Memex", () => {
     await evidence.capture("question-not-saved", usageData.question, {
       layout: true,
     });
-    await settings.goto();
+    await settings.openFromDashboard();
     await settings.openPage("Account");
     await expect(usageData.allowInSettings).toBeVisible();
     await evidence.capture("setting-unanswered", settings.dialog, {
