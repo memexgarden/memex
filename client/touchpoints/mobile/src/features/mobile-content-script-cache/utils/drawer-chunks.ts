@@ -1,14 +1,21 @@
+import { Effect } from "effect";
+import { attempt } from "~/features/core/utils/with-request-limit";
 import type { MobileContentScriptServiceInterface } from "../services/types";
 import type { MobileContentScriptStorageInterface } from "../storage/types";
 import type { DrawerTarget } from "./cache-metadata";
 import { fetchScript } from "./runtime-download";
+import {
+  allKeepRunning,
+  joinDownload,
+  type SharedDownloads,
+} from "./shared-work";
 
 /** The largest chunk script one page helper request gets, in UTF-16 units. */
 const MOBILE_SIDEBAR_CHUNKS_MAX_SOURCE_LENGTH = 32 * 1024 * 1024;
 
 /** The chunk state of one cache Logic, keyed by version and chunk id. */
 export interface DrawerChunkState {
-  downloads: Map<string, Promise<void>>;
+  downloads: SharedDownloads;
   memorySources: Map<string, string>;
   unreadableKeys: Set<string>;
 }
@@ -45,59 +52,65 @@ function getChunkVersion(chunkKey: string): string {
   return chunkKey.slice(0, chunkKey.indexOf("\n"));
 }
 
-export async function ensureChunksReady(
+export function ensureChunksReady(
   deps: LoadChunkDeps,
   target: DrawerTarget,
   chunkIds: string[],
-): Promise<void> {
-  await Promise.all(
+): Effect.Effect<void, unknown> {
+  return allKeepRunning(
     chunkIds.map((chunkId) => ensureChunkReady(deps, target, chunkId)),
   );
 }
 
-async function ensureChunkReady(
+function ensureChunkReady(
   deps: LoadChunkDeps,
   target: DrawerTarget,
   chunkId: string,
-): Promise<void> {
+): Effect.Effect<void, unknown> {
   const { service, state, storage } = deps;
-  // The page names the chunk ids: only the manifest's own keys count.
-  const chunks = target.drawer.chunks;
-  const chunk =
-    chunks && Object.prototype.hasOwnProperty.call(chunks, chunkId)
-      ? chunks[chunkId]
-      : undefined;
-  if (!chunk) {
-    throw new Error(
-      `Mobile sidebar runtime ${target.version} has no chunk ${chunkId}`,
+  return Effect.gen(function* () {
+    // The page names the chunk ids: only the manifest's own keys count.
+    const chunks = target.drawer.chunks;
+    const chunk =
+      chunks && Object.prototype.hasOwnProperty.call(chunks, chunkId)
+        ? chunks[chunkId]
+        : undefined;
+    if (!chunk) {
+      return yield* Effect.fail(
+        new Error(
+          `Mobile sidebar runtime ${target.version} has no chunk ${chunkId}`,
+        ),
+      );
+    }
+    const key = getChunkKey(target.version, chunkId);
+    const isReady = !storage
+      ? state.memorySources.has(key)
+      : !state.unreadableKeys.has(key) &&
+        (yield* attempt(() =>
+          storage.hasChunkSource({ version: target.version, chunkId }),
+        ));
+    if (isReady) {
+      return;
+    }
+    yield* joinDownload(
+      state.downloads,
+      key,
+      Effect.gen(function* () {
+        const source = yield* fetchScript({ service, stage: chunk });
+        if (!storage) {
+          state.memorySources.set(key, source);
+        } else {
+          yield* attempt(() =>
+            storage.writeChunkSource(
+              { version: target.version, chunkId },
+              source,
+            ),
+          );
+        }
+        state.unreadableKeys.delete(key);
+      }),
     );
-  }
-  const key = getChunkKey(target.version, chunkId);
-  const isReady = !storage
-    ? state.memorySources.has(key)
-    : !state.unreadableKeys.has(key) &&
-      (await storage.hasChunkSource({ version: target.version, chunkId }));
-  if (isReady) {
-    return;
-  }
-  const download =
-    state.downloads.get(key) ??
-    (async () => {
-      const source = await fetchScript({ service, stage: chunk });
-      if (!storage) {
-        state.memorySources.set(key, source);
-      } else {
-        await storage.writeChunkSource(
-          { version: target.version, chunkId },
-          source,
-        );
-      }
-      state.unreadableKeys.delete(key);
-    })().finally(() => {
-      state.downloads.delete(key);
-    });
-  state.downloads.set(key, download);
-  await download;
+  });
 }
 
 /** Reads chunks in order, or null when one is missing. */

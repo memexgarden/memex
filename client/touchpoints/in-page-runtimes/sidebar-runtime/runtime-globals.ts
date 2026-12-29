@@ -36,6 +36,8 @@ export type MobileRuntimeGlobal = typeof globalThis & {
 export const SIDEBAR_RUNTIME_TAB_ID = 1;
 const SIDEBAR_RUNTIME_Z_INDEX = 2147483646;
 export const mobileMountCss = `position: fixed; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: ${SIDEBAR_RUNTIME_Z_INDEX}; opacity: 1 !important;`;
+/** Menus and sheets share the shadow root with the bars and must cover them. */
+export const mobileBarsContainerCss = `${mobileMountCss} z-index: auto;`;
 
 export const isMobileYoutubeCleanupUrl = (url: string): boolean => {
   try {

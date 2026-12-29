@@ -1,3 +1,4 @@
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
 import { Logic } from "@app/common/features/core/logic/logic";
 import type { WelcomeStorageInterface } from "../storage/types";
 import type { WelcomeBackgroundRemoteInterface } from "./types";
@@ -22,12 +23,14 @@ export class WelcomeBackgroundLogic extends Logic<
     super({ deps, initialState: {} });
     this.remoteInterface = {
       saveSidebarPage: async ({ url, authSession }) => {
-        await deps.welcomeCloud.saveContentEntity({
-          url,
-          authSession,
-          functionsUrl: deps.nativeRuntime.getNativeMobileFunctionsUrl(),
-          publishableKey: deps.nativeRuntime.getNativeMobilePublishableKey(),
-        });
+        await runBoundaryEffect(
+          deps.welcomeCloud.saveContentEntity({
+            url,
+            authSession,
+            functionsUrl: deps.nativeRuntime.getNativeMobileFunctionsUrl(),
+            publishableKey: deps.nativeRuntime.getNativeMobilePublishableKey(),
+          }),
+        );
       },
       getMobileActionSidebarVisibility: () =>
         deps.storage.getMobileActionSidebarVisibility(),

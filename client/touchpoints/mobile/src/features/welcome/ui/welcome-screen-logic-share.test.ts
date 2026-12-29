@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type { AuthSessionPayload } from "@app/common/features/auth/services/types";
 import type { WelcomeScreenLogicProps } from "./welcome-screen-state";
 import {
@@ -83,7 +84,7 @@ async function setup(
   );
   const sendLink = vi
     .spyOn(services.welcomeCloud, "saveContentEntity")
-    .mockReturnValue(new Promise(() => undefined));
+    .mockReturnValue(Effect.never);
   const user = options.user === undefined ? "u1" : options.user;
   if (user !== false) {
     t.app.globalLogic.plugins.auth.setNativeAuthSession(

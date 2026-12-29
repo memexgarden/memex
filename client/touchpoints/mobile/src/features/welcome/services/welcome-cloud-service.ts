@@ -1,8 +1,13 @@
+import { Effect } from "effect";
 import type {
   SaveContentInput,
   SaveContentOutput,
 } from "@app/common/features/page-interactions/handlers/types";
 import { base64ToDataUrl } from "@app/common/features/core/utils/blob-utils";
+import {
+  attempt,
+  withRequestLimit,
+} from "~/features/core/utils/with-request-limit";
 import {
   buildNativeSaveContentEntityRequestBody,
   buildNativeSaveImageUrlRequestBody,
@@ -13,21 +18,35 @@ import type {
   WelcomeCloudServiceInterface,
 } from "./types";
 
-function buildFunctionUrl(
-  functionsUrl: string,
-  name = "save-content-entity",
-): string {
+/** The page of the note waits 20 seconds and then drops the answer. */
+const NOTE_SAVE_LIMIT = {
+  timeoutMs: 18_000,
+  timeoutMessage:
+    "Saving this note timed out. Try again when you have a connection.",
+};
+/** The server downloads the image first and then sends it to the phone. */
+const IMAGE_SAVE_LIMIT = {
+  timeoutMs: 60_000,
+  timeoutMessage: "Loading the shared image timed out.",
+};
+
+const readOptionalJson = (response: Response): Effect.Effect<unknown> =>
+  attempt((): Promise<unknown> => response.json()).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+
+function buildFunctionUrl(functionsUrl: string): string {
+  const name = "save-content-entity";
   const normalizedBaseUrl = functionsUrl.replace(/\/$/, "");
   return normalizedBaseUrl.endsWith("/api/v1/functions")
     ? `${normalizedBaseUrl}/${name}`
     : `${normalizedBaseUrl}/api/v1/functions/${name}`;
 }
 
-async function readError(response: Response): Promise<{
+function parseError(bodyText: string): {
   message?: string;
   errorCode?: string;
-}> {
-  const bodyText = await response.text().catch(() => "");
+} {
   if (!bodyText.trim()) {
     return {};
   }
@@ -55,127 +74,147 @@ async function readError(response: Response): Promise<{
 export class WelcomeCloudService implements WelcomeCloudServiceInterface {
   constructor(private readonly deps: { fetch: typeof globalThis.fetch }) {}
 
-  async savePageAnnotation(
+  savePageAnnotation(
     params: Omit<WelcomeCloudSaveParams, "url">,
     body: SaveContentInput,
-  ): Promise<SaveContentOutput> {
-    const response = await this.request(params, body, "Mobile saved page");
-    return response.json();
+  ): Effect.Effect<SaveContentOutput, unknown> {
+    return withRequestLimit({
+      ...NOTE_SAVE_LIMIT,
+      request: (signal) =>
+        this.request(params, body, "Mobile saved page", signal).pipe(
+          Effect.flatMap((response) =>
+            attempt((): Promise<SaveContentOutput> => response.json()),
+          ),
+        ),
+    });
   }
 
-  async saveContentEntity(params: WelcomeCloudSaveParams): Promise<{
-    ok: true;
-    processingRequestId: string;
-  }> {
-    const controller = params.timeoutMs ? new AbortController() : undefined;
-    const timeout = controller
-      ? setTimeout(() => controller.abort(), params.timeoutMs)
-      : undefined;
-    try {
-      const response = await this.request(
-        params,
-        buildNativeSaveContentEntityRequestBody(params.url),
-        "Mobile native save",
-        "save-content-entity",
-        controller?.signal,
-      );
-      const result: unknown = await response.json().catch(() => null);
-      if (!result || typeof result !== "object") {
-        throw new Error(
-          "[Mobile native save] save-content-entity receipt response was not JSON",
-        );
-      }
-      const ok = Reflect.get(result, "ok");
-      const processingRequestId = Reflect.get(result, "processingRequestId");
-      if (ok !== true || typeof processingRequestId !== "string") {
-        throw new Error(
-          "[Mobile native save] save-content-entity receipt missing processingRequestId",
-        );
-      }
-      return { ok: true, processingRequestId };
-    } catch (error) {
-      if (controller?.signal.aborted) {
-        throw new Error(
-          "Sending this link timed out. The link is still saved on this device. Retry when you have a connection.",
-        );
-      }
-      throw error;
-    } finally {
-      if (timeout) clearTimeout(timeout);
-    }
-  }
-
-  async saveSharedImageUrl(
+  saveContentEntity(
     params: WelcomeCloudSaveParams,
-  ): Promise<WelcomeCloudImageResult | null> {
-    const response = await this.request(
-      params,
-      buildNativeSaveImageUrlRequestBody(params.url),
-      "Mobile native image save",
-    );
-    const result: unknown = await response.json().catch(() => null);
-    if (!result || typeof result !== "object") {
-      throw new Error(
-        "[Mobile native image save] save-content-entity response was not JSON",
-      );
-    }
-    const fetchedImage = Reflect.get(result, "fetchedImage");
-    if (!fetchedImage || typeof fetchedImage !== "object") {
-      return null;
-    }
-    const bytesBase64 = Reflect.get(fetchedImage, "bytesBase64");
-    const mimeType = Reflect.get(fetchedImage, "mimeType");
-    const fileName = Reflect.get(fetchedImage, "fileName");
-    if (
-      typeof bytesBase64 !== "string" ||
-      typeof mimeType !== "string" ||
-      !mimeType.startsWith("image/")
-    ) {
-      return null;
-    }
-    return {
-      kind: "image",
-      value: base64ToDataUrl(bytesBase64, mimeType),
-      fileName: typeof fileName === "string" ? fileName : undefined,
-      mimeType,
-    };
+  ): Effect.Effect<{ ok: true; processingRequestId: string }, unknown> {
+    // Only the save queue sets a limit, and it keeps the link on the device.
+    const queued = params.timeoutMs
+      ? " The link is still saved on this device."
+      : "";
+    return withRequestLimit({
+      timeoutMs: params.timeoutMs ?? 30_000,
+      timeoutMessage: `Sending this link timed out.${queued} Retry when you have a connection.`,
+      request: (signal) =>
+        Effect.gen({ self: this }, function* () {
+          const response = yield* this.request(
+            params,
+            buildNativeSaveContentEntityRequestBody(params.url),
+            "Mobile native save",
+            signal,
+          );
+          const result = yield* readOptionalJson(response);
+          if (!result || typeof result !== "object") {
+            return yield* Effect.fail(
+              new Error(
+                "[Mobile native save] save-content-entity receipt response was not JSON",
+              ),
+            );
+          }
+          const ok = Reflect.get(result, "ok");
+          const processingRequestId = Reflect.get(
+            result,
+            "processingRequestId",
+          );
+          if (ok !== true || typeof processingRequestId !== "string") {
+            return yield* Effect.fail(
+              new Error(
+                "[Mobile native save] save-content-entity receipt missing processingRequestId",
+              ),
+            );
+          }
+          return { ok: true as const, processingRequestId };
+        }),
+    });
   }
 
-  private async request(
+  saveSharedImageUrl(
+    params: WelcomeCloudSaveParams,
+  ): Effect.Effect<WelcomeCloudImageResult | null, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const result = yield* withRequestLimit({
+        ...IMAGE_SAVE_LIMIT,
+        request: (signal) =>
+          this.request(
+            params,
+            buildNativeSaveImageUrlRequestBody(params.url),
+            "Mobile native image save",
+            signal,
+          ).pipe(Effect.flatMap(readOptionalJson)),
+      });
+      if (!result || typeof result !== "object") {
+        return yield* Effect.fail(
+          new Error(
+            "[Mobile native image save] save-content-entity response was not JSON",
+          ),
+        );
+      }
+      const fetchedImage = Reflect.get(result, "fetchedImage");
+      if (!fetchedImage || typeof fetchedImage !== "object") {
+        return null;
+      }
+      const bytesBase64 = Reflect.get(fetchedImage, "bytesBase64");
+      const mimeType = Reflect.get(fetchedImage, "mimeType");
+      const fileName = Reflect.get(fetchedImage, "fileName");
+      if (
+        typeof bytesBase64 !== "string" ||
+        typeof mimeType !== "string" ||
+        !mimeType.startsWith("image/")
+      ) {
+        return null;
+      }
+      return {
+        kind: "image" as const,
+        value: base64ToDataUrl(bytesBase64, mimeType),
+        fileName: typeof fileName === "string" ? fileName : undefined,
+        mimeType,
+      };
+    });
+  }
+
+  private request(
     params: Omit<WelcomeCloudSaveParams, "url">,
     body: unknown,
     errorLabel: string,
-    functionName = "save-content-entity",
-    signal?: AbortSignal,
-  ): Promise<Response> {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${params.authSession.accessToken}`,
-    };
-    const anonKey = params.publishableKey.trim();
-    if (anonKey && !anonKey.startsWith("mx_publishable_")) {
-      headers["x-memex-key"] = anonKey;
-    }
-    const response = await this.deps.fetch(
-      buildFunctionUrl(params.functionsUrl, functionName),
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal,
-      },
-    );
-    if (response.ok) {
-      return response;
-    }
-    const { message, errorCode } = await readError(response);
-    const statusText = response.statusText ? ` ${response.statusText}` : "";
-    const error = new Error(
-      `[${errorLabel}] ${functionName} failed (${response.status}${statusText})${message ? `: ${message}` : ""}`,
-    );
-    if (errorCode) {
-      (error as Error & { errorCode?: string }).errorCode = errorCode;
-    }
-    throw error;
+    signal: AbortSignal,
+  ): Effect.Effect<Response, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${params.authSession.accessToken}`,
+      };
+      const anonKey = params.publishableKey.trim();
+      if (anonKey && !anonKey.startsWith("mx_publishable_")) {
+        headers["x-memex-key"] = anonKey;
+      }
+      const response = yield* attempt(() =>
+        this.deps.fetch(buildFunctionUrl(params.functionsUrl), {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        }),
+      );
+      if (response.ok) {
+        return response;
+      }
+      const { message, errorCode } = parseError(
+        yield* attempt(() => response.text()).pipe(
+          Effect.orElseSucceed(() => ""),
+        ),
+      );
+      const statusText = response.statusText ? ` ${response.statusText}` : "";
+      const error = new Error(
+        `[${errorLabel}] save-content-entity failed (${response.status}${statusText})${message ? `: ${message}` : ""}`,
+      );
+      if (errorCode) {
+        (error as Error & { errorCode?: string }).errorCode = errorCode;
+      }
+      return yield* Effect.fail(error);
+    });
   }
 }

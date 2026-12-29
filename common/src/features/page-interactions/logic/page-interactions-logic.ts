@@ -40,6 +40,7 @@ import {
   normalizePdfFingerprint,
 } from "@app/common/features/core/utils/content/content-id-policy";
 import { isGloballySharedUserSelector } from "@app/common/features/page-interactions/utils/is-globally-shared-user-selector";
+import { checkStoredContentOwner } from "../utils/check-stored-content-owner";
 import { pickChangedMetadata } from "../utils/pick-changed-metadata";
 
 type SaveContentParams = {
@@ -62,6 +63,12 @@ export class PageInteractionsLogic extends Logic<
     params: SaveContentParams,
   ): Promise<{ contentEntityId: string; isNew: boolean }> =>
     runBoundaryEffect(this.saveContentEntityEffect(params));
+
+  private createContent(
+    row: Parameters<PageInteractionsStorage["createContentEntity"]>[0],
+  ) {
+    return Effect.uninterruptible(this.deps.storage.createContentEntity(row));
+  }
 
   private saveContentEntityEffect(params: SaveContentParams) {
     return Effect.gen({ self: this }, function* () {
@@ -95,36 +102,24 @@ export class PageInteractionsLogic extends Logic<
           storage.lookupContentEntityIdForSave(lookupParams),
         );
 
-      // A caller-chosen ID can name a new row, a row the caller owns, an
-      // unowned row, or a globally shared selector. For this check, a
-      // globally shared selector owned by another user counts as unowned.
-      // Only rows the caller owns can be patched.
       let isUnownedExistingRow = false as boolean;
-      const contentEntityExistsForCaller = Effect.fnUntraced(function* (
+      const contentEntityExistsForCaller = (
         id: string,
         callerId: string,
-      ) {
-        const existing = yield* Effect.promise(() =>
-          storage.getContentEntityOwnershipForSave(id),
+        computedFrom?: string,
+      ) =>
+        checkStoredContentOwner({
+          storage,
+          id,
+          type: data.type,
+          userId: callerId,
+          computedFrom,
+        }).pipe(
+          Effect.map((owner) => {
+            isUnownedExistingRow = owner === "unowned";
+            return owner !== "missing";
+          }),
         );
-        if (!existing) {
-          return false;
-        }
-        isUnownedExistingRow =
-          existing.user_id == null ||
-          (existing.user_id !== callerId &&
-            isGloballySharedUserSelector({
-              type: existing.type,
-              metadata: existing.metadata as Record<string, unknown>,
-            }));
-        if (
-          existing.type !== data.type ||
-          (existing.user_id !== callerId && !isUnownedExistingRow)
-        ) {
-          throw new Error(`Content entity ${id} cannot be saved`);
-        }
-        return true;
-      });
 
       if (data.type === "pdf") {
         if (!externalId) {
@@ -180,8 +175,11 @@ export class PageInteractionsLogic extends Logic<
             externalId,
           }),
         );
-        const existingId = yield* lookup({ id: contentEntityId });
-        isNewContent = !existingId;
+        isNewContent = !(yield* contentEntityExistsForCaller(
+          contentEntityId,
+          userId,
+          externalId,
+        ));
       } else if (isSharedType) {
         if (!externalId) {
           throw new Error(
@@ -282,31 +280,46 @@ export class PageInteractionsLogic extends Logic<
       delete metadata.reference_content_ids;
       delete metadata.full_text;
 
-      const isExistingGlobalContentEntity =
-        !isNewContent &&
-        (isUnownedExistingRow ||
-          isSharedType ||
-          data.type === "pdf" ||
-          isSharedPublicWeb ||
-          isGloballySharedUserSelector({
-            type: data.type,
-            metadata,
-          }));
-
       if (isNewContent) {
-        yield* Effect.promise(() =>
-          storage.createContentEntity({
-            id: contentEntityId,
-            type: data.type,
-            externalId: externalIdForStorage,
-            user_id: userId,
-            metadata: normalizeContentEntityOriginDateFields(
-              cleanObject(metadata),
-            ),
-            now: params.now ?? getContentEntityCreatedAt(data),
-          }),
-        );
-      } else if (
+        isNewContent = yield* this.createContent({
+          id: contentEntityId,
+          type: data.type,
+          externalId: externalIdForStorage,
+          user_id: userId,
+          metadata: normalizeContentEntityOriginDateFields(
+            cleanObject(metadata),
+          ),
+          now: params.now ?? getContentEntityCreatedAt(data),
+        });
+        // Another save can take the ID after the lookup, and can be deleted.
+        if (!isNewContent && userId) {
+          const isStored = yield* contentEntityExistsForCaller(
+            contentEntityId,
+            userId,
+            isDeterministicUserOwnedContentType(data.type)
+              ? (externalId ?? undefined)
+              : undefined,
+          );
+          if (!isStored) {
+            return yield* Effect.fail(
+              new ContentEntityMissingError(contentEntityId),
+            );
+          }
+        }
+      }
+
+      const isExistingGlobalContentEntity =
+        isUnownedExistingRow ||
+        isSharedType ||
+        data.type === "pdf" ||
+        isSharedPublicWeb ||
+        isGloballySharedUserSelector({
+          type: data.type,
+          metadata,
+        });
+
+      if (
+        !isNewContent &&
         Object.keys(metadata).length > 0 &&
         !isExistingGlobalContentEntity
       ) {

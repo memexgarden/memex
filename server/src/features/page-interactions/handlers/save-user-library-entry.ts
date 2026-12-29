@@ -1,7 +1,7 @@
 import { Cause, Effect } from "effect";
 import { isOpenThroughShare } from "../utils/save-target-access";
 import type { LibraryEntrySaveInput } from "../logic/types";
-import { ContentEntityNotSavableError } from "../utils/content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import { SaveInsufficientCreditsError } from "@app/common/features/entitlements/types";
 import type { SaveUserLibraryEntryOutput } from "@app/common/features/page-interactions/handlers/types";
 import type {

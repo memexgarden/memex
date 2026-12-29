@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import type { ContentScriptServicesDeps } from "@/features/core/live/services/content-script/types";
-import type { TweetContentEntity } from "@app/common/features/page-interactions/types";
 import { getContentIdForUrl } from "@app/common/features/core/utils/content/content-entity-utils";
 import { mapSharedContentIdDeterministic } from "@app/common/features/core/utils/content/content-id-policy";
 
@@ -8,29 +7,33 @@ const DEFAULT_TWEET_TEXT = "X video";
 const DEFAULT_TWEET_AUTHOR = "X";
 const DEFAULT_TWEET_AUTHOR_HANDLE = "x";
 
+type PostLookup = Pick<
+  ContentScriptServicesDeps["bgModules"]["pageInteractions"],
+  "getContentInfoByExternalId"
+>;
+type SavedPost = Extract<
+  Awaited<ReturnType<PostLookup["getContentInfoByExternalId"]>>["page"],
+  { type: "twitter" }
+>;
+
 interface TweetEntityDeps {
-  bgModules: {
-    pageInteractions: Pick<
-      ContentScriptServicesDeps["bgModules"]["pageInteractions"],
-      "getContentInfoByExternalId"
-    >;
-  };
+  /** The lookup module, with requests that stop with the signal. */
+  lookupFor: (signal: AbortSignal) => PostLookup;
 }
 
 export function resolveTweetEntityEffect(
   deps: TweetEntityDeps,
   params: {
-    article: Element;
+    /** The post on the page, for the text of a post that is not saved. */
+    article?: Element;
     tweetUrl: string;
   },
-): Effect.Effect<TweetContentEntity & { unsaved: boolean }, unknown> {
+): Effect.Effect<SavedPost & { unsaved: boolean }, unknown> {
   return Effect.gen(function* () {
     const externalId = getContentIdForUrl(params.tweetUrl);
     const contentInfo = yield* Effect.tryPromise({
-      try: () =>
-        deps.bgModules.pageInteractions.getContentInfoByExternalId({
-          externalId,
-        }),
+      try: (signal) =>
+        deps.lookupFor(signal).getContentInfoByExternalId({ externalId }),
       catch: (error) => error,
     });
     if (contentInfo.page?.type === "twitter") {
@@ -59,6 +62,8 @@ export function resolveTweetEntityEffect(
   });
 }
 
-function extractArticleText(article: Element): string {
-  return article.textContent?.replace(/\s+/g, " ").trim() || DEFAULT_TWEET_TEXT;
+function extractArticleText(article: Element | undefined): string {
+  return (
+    article?.textContent?.replace(/\s+/g, " ").trim() || DEFAULT_TWEET_TEXT
+  );
 }

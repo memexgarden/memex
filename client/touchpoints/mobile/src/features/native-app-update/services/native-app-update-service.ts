@@ -1,3 +1,9 @@
+import { Effect } from "effect";
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
+import {
+  attempt,
+  withRequestLimit,
+} from "~/features/core/utils/with-request-limit";
 import type {
   NativeAppUpdateCheckResult,
   NativeAppUpdateLookupResult,
@@ -55,52 +61,73 @@ export class NativeAppUpdateService implements NativeAppUpdateServiceInterface {
     }
 
     if (this.deps.platform === "ios") {
-      return this.checkIosStoreVersion(currentVersion);
+      return runBoundaryEffect(this.checkIosStoreVersion(currentVersion));
     }
 
     return this.checkAndroidNativeUpdate(currentVersion);
   }
 
-  private async checkIosStoreVersion(
+  private checkIosStoreVersion(
     currentVersion: string,
-  ): Promise<NativeAppUpdateLookupResult> {
-    const bundleIdentifier = this.deps.iosBundleIdentifier?.trim();
+  ): Effect.Effect<NativeAppUpdateLookupResult, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const bundleIdentifier = this.deps.iosBundleIdentifier?.trim();
 
-    if (!bundleIdentifier) {
-      return { status: "not_available" };
-    }
+      if (!bundleIdentifier) {
+        return { status: "not_available" as const };
+      }
 
-    const lookupUrl = new URL(this.deps.iosLookupUrl ?? DEFAULT_IOS_LOOKUP_URL);
-    lookupUrl.searchParams.set("bundleId", bundleIdentifier);
-    lookupUrl.searchParams.set("country", "us");
+      const lookupUrl = yield* Effect.try({
+        try: () => new URL(this.deps.iosLookupUrl ?? DEFAULT_IOS_LOOKUP_URL),
+        catch: (error) => error,
+      });
+      lookupUrl.searchParams.set("bundleId", bundleIdentifier);
+      lookupUrl.searchParams.set("country", "us");
 
-    const response = await this.deps.fetch(lookupUrl.toString(), {
-      cache: "no-store",
+      const payload = yield* this.lookUpIosApp(lookupUrl.toString());
+      const result = Array.isArray(payload.results)
+        ? payload.results.find((candidate) => {
+            const app = candidate as AppleLookupAppResult;
+            return getString(app.bundleId) === bundleIdentifier;
+          })
+        : undefined;
+      const appResult = result as AppleLookupAppResult | undefined;
+      const latestVersion = getString(appResult?.version);
+
+      if (!latestVersion) {
+        return { status: "not_available" as const };
+      }
+
+      return {
+        status: "ios_store_version" as const,
+        currentVersion,
+        latestVersion,
+        storeUrl: getString(appResult?.trackViewUrl) ?? this.deps.iosStoreUrl,
+      };
     });
-    if (!response.ok) {
-      throw new Error(`Apple app lookup failed with status ${response.status}`);
-    }
+  }
 
-    const payload = (await response.json()) as AppleLookupResult;
-    const result = Array.isArray(payload.results)
-      ? payload.results.find((candidate) => {
-          const app = candidate as AppleLookupAppResult;
-          return getString(app.bundleId) === bundleIdentifier;
-        })
-      : undefined;
-    const appResult = result as AppleLookupAppResult | undefined;
-    const latestVersion = getString(appResult?.version);
-
-    if (!latestVersion) {
-      return { status: "not_available" };
-    }
-
-    return {
-      status: "ios_store_version",
-      currentVersion,
-      latestVersion,
-      storeUrl: getString(appResult?.trackViewUrl) ?? this.deps.iosStoreUrl,
-    };
+  private lookUpIosApp(url: string): Effect.Effect<AppleLookupResult, unknown> {
+    return withRequestLimit({
+      timeoutMs: 30_000,
+      timeoutMessage: "Apple app lookup timed out",
+      request: (signal) =>
+        Effect.gen({ self: this }, function* () {
+          const response = yield* attempt(() =>
+            this.deps.fetch(url, { cache: "no-store", signal }),
+          );
+          if (!response.ok) {
+            return yield* Effect.fail(
+              new Error(
+                `Apple app lookup failed with status ${response.status}`,
+              ),
+            );
+          }
+          return yield* attempt((): Promise<AppleLookupResult> =>
+            response.json(),
+          );
+        }),
+    });
   }
 
   private async checkAndroidNativeUpdate(

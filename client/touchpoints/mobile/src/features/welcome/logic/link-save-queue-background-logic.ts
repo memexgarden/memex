@@ -342,18 +342,7 @@ export class LinkSaveQueueBackgroundLogic extends Logic<
           yield* this.changeItem(item.id, { status: "pending" });
           return;
         }
-        const { nativeRuntime, welcomeCloud } = this.deps.services;
-        const receipt = yield* Effect.tryPromise({
-          try: () =>
-            welcomeCloud.saveContentEntity({
-              url: item.url,
-              authSession,
-              functionsUrl: nativeRuntime.getNativeMobileFunctionsUrl(),
-              publishableKey: nativeRuntime.getNativeMobilePublishableKey(),
-              timeoutMs: 30_000,
-            }),
-          catch: (error) => error,
-        });
+        const receipt = yield* this.submit(item, authSession);
         yield* this.update((items) =>
           items.filter((entry) => entry.id !== item.id),
         );
@@ -362,6 +351,19 @@ export class LinkSaveQueueBackgroundLogic extends Logic<
           id: item.id,
           processingRequestId: receipt.processingRequestId,
         });
+      }),
+    );
+  }
+
+  private submit(item: QueuedLinkSave, authSession: AuthSessionPayload) {
+    const { nativeRuntime, welcomeCloud } = this.deps.services;
+    return Effect.uninterruptible(
+      welcomeCloud.saveContentEntity({
+        url: item.url,
+        authSession,
+        functionsUrl: nativeRuntime.getNativeMobileFunctionsUrl(),
+        publishableKey: nativeRuntime.getNativeMobilePublishableKey(),
+        timeoutMs: 30_000,
       }),
     );
   }

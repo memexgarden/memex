@@ -1,4 +1,7 @@
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
 import { Logic } from "@app/common/features/core/logic/logic";
+import { Effect } from "effect";
+import { attempt } from "~/features/core/utils/with-request-limit";
 import type { MobileContentScriptStorageInterface } from "../storage/types";
 import type {
   MobileContentScriptCacheEnvelope,
@@ -28,7 +31,6 @@ import {
 } from "../utils/cache-metadata";
 import {
   createDrawerChunkState,
-  dropMemoryChunks,
   ensureChunksReady,
   joinChunkSources,
   readChunkSources,
@@ -50,6 +52,12 @@ import {
   getDirectRuntimeScriptUrl,
   isCompatibleMetadata,
 } from "../utils/runtime-manifest";
+import { releaseRuntimeSources } from "../utils/release-runtime-sources";
+import {
+  allKeepRunning,
+  joinDownload,
+  type SharedDownloads,
+} from "../utils/shared-work";
 import { getFirstStageManifest } from "../utils/stage-manifest";
 
 export class MobileContentScriptBackgroundLogic extends Logic<
@@ -83,7 +91,7 @@ export class MobileContentScriptBackgroundLogic extends Logic<
   private unreadableSourceVersion: string | null = null;
   private readyRuntimeVersion: string | null = null;
   private envelope: MobileContentScriptCacheEnvelope = {};
-  private drawerDownloads = new Map<string, Promise<void>>();
+  private drawerDownloads: SharedDownloads = new Map();
   // Production keeps the drawer's chunks on disk; development and
   // network-only mode have no disk cache.
   private readonly chunkState = createDrawerChunkState();
@@ -110,7 +118,7 @@ export class MobileContentScriptBackgroundLogic extends Logic<
   ): Promise<void> {
     if (this.deps.mode === "network-only") {
       if (!this.refreshPromise) {
-        this.refreshPromise = this.refreshNetworkOnly()
+        this.refreshPromise = runBoundaryEffect(this.refreshNetworkOnly())
           .catch((error) => {
             this.capture("refresh-network-only", error);
             return undefined;
@@ -130,7 +138,7 @@ export class MobileContentScriptBackgroundLogic extends Logic<
       return;
     }
     if (!this.refreshPromise) {
-      this.refreshPromise = this.refreshCached()
+      this.refreshPromise = runBoundaryEffect(this.refreshCached())
         .catch((error) => {
           this.capture(`refresh-if-stale:${reason}`, error);
           return undefined;
@@ -216,14 +224,16 @@ export class MobileContentScriptBackgroundLogic extends Logic<
     const target = await this.getDrawerTarget(runtimeVersion);
     // The drawer script and the chunks its entry requires download
     // together.
-    await Promise.all([
-      this.ensureDrawerScriptReady(target.version),
-      ensureChunksReady(
-        this.getChunkDeps(),
-        target,
-        target.drawer.entryDeps ?? [],
-      ),
-    ]);
+    await runBoundaryEffect(
+      allKeepRunning([
+        this.ensureDrawerScriptReady(target.version),
+        ensureChunksReady(
+          this.getChunkDeps(),
+          target,
+          target.drawer.entryDeps ?? [],
+        ),
+      ]),
+    );
   }
 
   /**
@@ -237,31 +247,35 @@ export class MobileContentScriptBackgroundLogic extends Logic<
   ): Promise<string> {
     const chunkIds = Array.from(new Set(requestedChunkIds));
     const target = await this.getDrawerTarget(runtimeVersion);
-    await ensureChunksReady(this.getChunkDeps(), target, chunkIds);
+    await runBoundaryEffect(
+      ensureChunksReady(this.getChunkDeps(), target, chunkIds),
+    );
     return joinChunkSources(this.getChunkDeps(), target.version, chunkIds);
   }
 
-  private async ensureDrawerScriptReady(
+  private ensureDrawerScriptReady(
     runtimeVersion: string | undefined,
-  ): Promise<void> {
-    if (this.deps.mode === "network-only") {
-      await ensureNetworkDrawerReady(
-        { service: this.deps.service, state: this.networkRuntime },
-        runtimeVersion,
-      );
-      return;
-    }
-    const target = getCachedDrawerTarget(this.getStageMetadata(runtimeVersion));
-    if (hasStoredSource(target.drawer)) {
-      return;
-    }
-    const download =
-      this.drawerDownloads.get(target.version) ??
-      this.downloadDrawerStage(target).finally(() => {
-        this.drawerDownloads.delete(target.version);
+  ): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      if (this.deps.mode === "network-only") {
+        return yield* ensureNetworkDrawerReady(
+          { service: this.deps.service, state: this.networkRuntime },
+          runtimeVersion,
+        );
+      }
+      const target = yield* Effect.try({
+        try: () => getCachedDrawerTarget(this.getStageMetadata(runtimeVersion)),
+        catch: (error) => error,
       });
-    this.drawerDownloads.set(target.version, download);
-    await download;
+      if (hasStoredSource(target.drawer)) {
+        return;
+      }
+      yield* joinDownload(
+        this.drawerDownloads,
+        target.version,
+        this.downloadDrawerStage(target),
+      );
+    });
   }
 
   /** The drawer stage of the runtime a page runs. */
@@ -288,26 +302,6 @@ export class MobileContentScriptBackgroundLogic extends Logic<
       state: this.chunkState,
       storage: this.usesMemoryChunkSources() ? null : this.requireStorage(),
     };
-  }
-
-  /** Drops sources for runtime versions the cache no longer keeps. */
-  private async releaseRuntimeSources(
-    keptVersions: (string | undefined)[],
-    droppedRuntime: MobileContentScriptCacheMetadata | null | undefined,
-  ): Promise<void> {
-    dropMemoryChunks(this.chunkState, keptVersions);
-    if (
-      !droppedRuntime ||
-      keptVersions.includes(droppedRuntime.version) ||
-      this.usesMemoryChunkSources()
-    ) {
-      return;
-    }
-    try {
-      await this.requireStorage().deleteRuntimeSources(droppedRuntime);
-    } catch (error) {
-      this.capture("release-runtime-sources", error);
-    }
   }
 
   /**
@@ -360,15 +354,18 @@ export class MobileContentScriptBackgroundLogic extends Logic<
     return source;
   }
 
-  private async refreshNetworkOnly(): Promise<void> {
-    const version = await refreshNetworkRuntime({
+  private refreshNetworkOnly(): Effect.Effect<void, unknown> {
+    return refreshNetworkRuntime({
       ...this.deps,
       state: this.networkRuntime,
       chunkState: this.chunkState,
-    });
-    if (version) {
-      this.notify(version);
-    }
+    }).pipe(
+      Effect.map((version) => {
+        if (version) {
+          this.notify(version);
+        }
+      }),
+    );
   }
 
   /** The cached runtime a page runs: the given version, else the ready one. */
@@ -381,21 +378,27 @@ export class MobileContentScriptBackgroundLogic extends Logic<
     );
   }
 
-  private async downloadDrawerStage(target: DrawerTarget): Promise<void> {
-    const { drawer, version } = target;
-    const source = await fetchScript({
-      service: this.deps.service,
-      stage: drawer,
+  private downloadDrawerStage(
+    target: DrawerTarget,
+  ): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const { drawer, version } = target;
+      const source = yield* fetchScript({
+        service: this.deps.service,
+        stage: drawer,
+      });
+      yield* attempt(() =>
+        this.persistEnvelope((envelope) =>
+          withDrawerSource(envelope, { version, drawer, source }),
+        ),
+      );
+      const persisted = [this.envelope.current, this.envelope.previous].find(
+        (candidate) => candidate?.version === version,
+      );
+      if (persisted && this.readyMetadata?.version === version) {
+        this.readyMetadata = persisted;
+      }
     });
-    await this.persistEnvelope((envelope) =>
-      withDrawerSource(envelope, { version, drawer, source }),
-    );
-    const persisted = [this.envelope.current, this.envelope.previous].find(
-      (candidate) => candidate?.version === version,
-    );
-    if (persisted && this.readyMetadata?.version === version) {
-      this.readyMetadata = persisted;
-    }
   }
 
   private async loadInitialCache(): Promise<void> {
@@ -412,115 +415,140 @@ export class MobileContentScriptBackgroundLogic extends Logic<
     this.restoreReadyMetadata();
   }
 
-  private async refreshCached(): Promise<void> {
-    assertCompatibleUrl(this.deps);
-    const checkedAt = (this.deps.now ?? Date.now)();
-    await this.refreshFromManifest(checkedAt);
-    await this.persistEnvelope((envelope) => ({
-      ...envelope,
-      lastCheckedAt: checkedAt,
-      current: envelope.current
-        ? { ...envelope.current, lastCheckedAt: checkedAt }
-        : envelope.current,
-    }));
-  }
-
-  private async refreshFromManifest(checkedAt: number): Promise<void> {
-    try {
-      await this.applyManifest(
-        await fetchCompatibleManifest(this.deps),
-        checkedAt,
+  private refreshCached(): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      yield* Effect.try({
+        try: () => assertCompatibleUrl(this.deps),
+        catch: (error) => error,
+      });
+      const checkedAt = (this.deps.now ?? Date.now)();
+      yield* this.refreshFromManifest(checkedAt);
+      yield* attempt(() =>
+        this.persistEnvelope((envelope) => ({
+          ...envelope,
+          lastCheckedAt: checkedAt,
+          current: envelope.current
+            ? { ...envelope.current, lastCheckedAt: checkedAt }
+            : envelope.current,
+        })),
       );
-    } catch (error) {
-      if (this.deps.isProduction) {
-        throw error;
-      }
-      this.capture("manifest-refresh:dev-fallback", error);
-      await this.refreshFromDirectRuntimeScript(checkedAt);
-    }
-  }
-
-  private async refreshFromDirectRuntimeScript(
-    checkedAt: number,
-  ): Promise<void> {
-    const scriptUrl = getDirectRuntimeScriptUrl(this.deps.manifestUrl);
-    if (!scriptUrl) {
-      throw new Error("Mobile sidebar direct runtime URL is unavailable");
-    }
-    const current = this.envelope.current;
-    if (
-      !this.deps.isProduction &&
-      current?.source &&
-      current.scriptUrl === scriptUrl &&
-      this.readyMetadata === current
-    ) {
-      return;
-    }
-
-    const source = await fetchDirectScript({
-      service: this.deps.service,
-      scriptUrl,
     });
-    await this.persistEnvelope((envelope) => ({
-      current: createDirectRuntimeMetadata({ scriptUrl, source, checkedAt }),
-      previous: envelope.previous,
-      lastCheckedAt: checkedAt,
-    }));
-    if (this.envelope.current) {
-      this.setReadyMetadata(this.envelope.current, true);
-    }
   }
 
-  private async applyManifest(
-    manifest: MobileContentScriptManifest,
+  private refreshFromManifest(checkedAt: number): Effect.Effect<void, unknown> {
+    return fetchCompatibleManifest(this.deps).pipe(
+      Effect.flatMap((manifest) => this.applyManifest(manifest, checkedAt)),
+      // A throw counts as a failure: development also falls back for it.
+      Effect.catchDefect((defect) => Effect.fail(defect)),
+      Effect.catch((error) => {
+        if (this.deps.isProduction) {
+          return Effect.fail(error);
+        }
+        this.capture("manifest-refresh:dev-fallback", error);
+        return this.refreshFromDirectRuntimeScript(checkedAt);
+      }),
+    );
+  }
+
+  private refreshFromDirectRuntimeScript(
     checkedAt: number,
-  ): Promise<void> {
-    const current = this.envelope.current;
-    if (current && matchesManifest(current, manifest)) {
+  ): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const scriptUrl = getDirectRuntimeScriptUrl(this.deps.manifestUrl);
+      if (!scriptUrl) {
+        return yield* Effect.fail(
+          new Error("Mobile sidebar direct runtime URL is unavailable"),
+        );
+      }
+      const current = this.envelope.current;
       if (
         !this.deps.isProduction &&
-        this.readyMetadata?.version === current.version
+        current?.source &&
+        current.scriptUrl === scriptUrl &&
+        this.readyMetadata === current
       ) {
         return;
       }
-      // The source stays on disk. Only a source that failed to read is
-      // downloaded again.
-      if (
-        this.unreadableSourceVersion !== current.version &&
-        this.isCompatibleMetadata(current) &&
-        hasStoredSource(current)
-      ) {
-        this.setReadyMetadata(current, false);
-        return;
-      }
-    }
 
-    // A staged runtime downloads only its core stage here. The drawer
-    // stage downloads when a page first asks for it.
-    const source = await fetchScript({
-      service: this.deps.service,
-      stage: getFirstStageManifest(manifest),
+      const source = yield* fetchDirectScript({
+        service: this.deps.service,
+        scriptUrl,
+      });
+      yield* attempt(() =>
+        this.persistEnvelope((envelope) => ({
+          current: createDirectRuntimeMetadata({
+            scriptUrl,
+            source,
+            checkedAt,
+          }),
+          previous: envelope.previous,
+          lastCheckedAt: checkedAt,
+        })),
+      );
+      if (this.envelope.current) {
+        this.setReadyMetadata(this.envelope.current, true);
+      }
     });
-    const downloaded = createRuntimeMetadata({ manifest, source, checkedAt });
-    const replacesCurrent =
-      current != null && current.version !== downloaded.version;
-    let droppedRuntime: MobileContentScriptCacheMetadata | null | undefined;
-    await this.persistEnvelope((envelope) => {
-      droppedRuntime = replacesCurrent ? envelope.previous : null;
-      return {
-        current: withCachedDrawer(downloaded, envelope.current),
-        previous: replacesCurrent ? envelope.current : envelope.previous,
-        lastCheckedAt: checkedAt,
-      };
+  }
+
+  private applyManifest(
+    manifest: MobileContentScriptManifest,
+    checkedAt: number,
+  ): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const current = this.envelope.current;
+      if (current && matchesManifest(current, manifest)) {
+        if (
+          !this.deps.isProduction &&
+          this.readyMetadata?.version === current.version
+        ) {
+          return;
+        }
+        // The source stays on disk. Only a source that failed to read is
+        // downloaded again.
+        if (
+          this.unreadableSourceVersion !== current.version &&
+          isCompatibleMetadata({ ...this.deps, metadata: current }) &&
+          hasStoredSource(current)
+        ) {
+          this.setReadyMetadata(current, false);
+          return;
+        }
+      }
+
+      // A staged runtime downloads only its core stage here. The drawer
+      // stage downloads when a page first asks for it.
+      const source = yield* fetchScript({
+        service: this.deps.service,
+        stage: getFirstStageManifest(manifest),
+      });
+      const downloaded = createRuntimeMetadata({ manifest, source, checkedAt });
+      const replacesCurrent =
+        current != null && current.version !== downloaded.version;
+      let droppedRuntime: MobileContentScriptCacheMetadata | null | undefined;
+      yield* attempt(() =>
+        this.persistEnvelope((envelope) => {
+          droppedRuntime = replacesCurrent ? envelope.previous : null;
+          return {
+            current: withCachedDrawer(downloaded, envelope.current),
+            previous: replacesCurrent ? envelope.current : envelope.previous,
+            lastCheckedAt: checkedAt,
+          };
+        }),
+      );
+      this.unreadableSourceVersion = null;
+      if (this.envelope.current) {
+        this.setReadyMetadata(this.envelope.current, true);
+      }
+      yield* attempt(() =>
+        releaseRuntimeSources({
+          ...this.getChunkDeps(),
+          keptVersions: [downloaded.version, this.envelope.previous?.version],
+          droppedRuntime,
+          onError: (error) => this.capture("release-runtime-sources", error),
+        }),
+      );
     });
-    this.unreadableSourceVersion = null;
-    if (this.envelope.current) {
-      this.setReadyMetadata(this.envelope.current, true);
-    }
-    await this.releaseRuntimeSources(
-      [downloaded.version, this.envelope.previous?.version],
-      droppedRuntime,
-    );
   }
 
   private restoreReadyMetadata(): void {
@@ -531,16 +559,10 @@ export class MobileContentScriptBackgroundLogic extends Logic<
     }
   }
 
-  private isCompatibleMetadata(
-    metadata: MobileContentScriptCacheMetadata,
-  ): boolean {
-    return isCompatibleMetadata({ metadata, appVersion: this.deps.appVersion });
-  }
-
   private async getCompatibleMetadataSource(
     metadata: MobileContentScriptCacheMetadata,
   ): Promise<string | null> {
-    if (!this.isCompatibleMetadata(metadata)) {
+    if (!isCompatibleMetadata({ ...this.deps, metadata })) {
       return null;
     }
 

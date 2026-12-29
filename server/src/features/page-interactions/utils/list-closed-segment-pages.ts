@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { ContentEntityNotSavableError } from "./content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import {
   isOpenThroughShare,
   listOpenIds,

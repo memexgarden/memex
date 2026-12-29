@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type {
   WebViewNavigationEvent,
   WebViewOpenWindowEvent,
@@ -61,7 +62,7 @@ const signIn = async (t: Setup) => {
 const mockCloudSave = (t: Setup) =>
   vi
     .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-    .mockImplementation(() => new Promise<never>(() => undefined));
+    .mockReturnValue(Effect.never);
 
 const openChildPage = (t: Setup) =>
   t.viewModel().handleOpenWindow({
@@ -201,10 +202,14 @@ describe("WelcomeScreenLogic failed save actions", () => {
     t = await setup();
     const cloudSave = vi
       .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-      .mockRejectedValueOnce(
-        Object.assign(new Error("No credits"), { errorCode: NO_CREDITS_CODE }),
+      .mockReturnValueOnce(
+        Effect.fail(
+          Object.assign(new Error("No credits"), {
+            errorCode: NO_CREDITS_CODE,
+          }),
+        ),
       )
-      .mockImplementation(() => new Promise<never>(() => undefined));
+      .mockReturnValue(Effect.never);
     const syncUser = vi.spyOn(t.app.services.revenuecat, "syncUser");
     const present = vi
       .spyOn(t.app.services.revenuecat, "presentUpgradeOffer")

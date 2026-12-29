@@ -16,7 +16,7 @@ import {
   type TestUser,
 } from "../tests/api";
 
-it("keeps the legacy lookup results when PostgREST rejects a non-UUID account or thread ID", async () => {
+it("keeps the legacy lookup results, but reports a failed tag read, when PostgREST rejects a non-UUID account or thread ID", async () => {
   const backend = await createTestBackend();
   onTestFinished(() => backend.close());
   const user = await backend.createUser();
@@ -39,7 +39,7 @@ it("keeps the legacy lookup results when PostgREST rejects a non-UUID account or
     .resolves.toEqual([]);
   await expect
     .soft(pages.getTagEntities([user.id], { user_id: invalidId }))
-    .resolves.toEqual([]);
+    .rejects.toMatchObject({ code: "22P02" });
   await expect
     .soft(Effect.runPromise(chat.getThreadReferences(user.id, invalidId)))
     .resolves.toBeNull();

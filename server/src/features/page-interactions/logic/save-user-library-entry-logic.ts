@@ -1,4 +1,4 @@
-import { ContentEntityNotSavableError } from "../utils/content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import type {
   LibraryEntrySaveInput,
   SaveUserLibraryEntryLogicInterface,

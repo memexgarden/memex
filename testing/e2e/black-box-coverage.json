@@ -1307,6 +1307,11 @@
             "testing/e2e/scenarios/content-viewer/mobile-webviews.e2e.ts"
           ]
         },
+        "phone-webview-x-feed-video-actions": {
+          "status": "unstable",
+          "issue": "testing/e2e/coverage-plan/mobile.md",
+          "note": "Not written: X shows its feed only to an account and refuses an automated browser with 403. Page tool browser tests and a sidebar test with a recorded post cover the two halves."
+        },
         "phone-webview-selection-tooltip": {
           "status": "covered",
           "scenarios": [

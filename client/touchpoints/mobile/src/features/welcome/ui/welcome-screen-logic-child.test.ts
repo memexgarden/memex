@@ -124,9 +124,7 @@ describe("WelcomeScreenLogic child web view: open and close", () => {
     });
     expect(t.fetch).toHaveBeenCalledWith(
       `${MEMEX}/sidebar-runtime/manifest.json`,
-      {
-        cache: "no-store",
-      },
+      expect.objectContaining({ cache: "no-store" }),
     );
     await t.logic.cleanup();
   });

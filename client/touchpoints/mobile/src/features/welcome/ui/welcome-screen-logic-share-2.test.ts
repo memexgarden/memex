@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { attempt } from "~/features/core/utils/with-request-limit";
 import type { AuthSessionPayload } from "@app/common/features/auth/services/types";
 import { MOBILE_CONTENT_SCRIPT_UI_READY_MESSAGE_TYPE } from "@app/common/features/mobile-browser/types";
 import type { WelcomeScreenLogicProps } from "./welcome-screen-state";
@@ -85,7 +87,7 @@ async function setup(
   );
   const sendLink = vi
     .spyOn(services.welcomeCloud, "saveContentEntity")
-    .mockReturnValue(new Promise(() => undefined));
+    .mockReturnValue(Effect.never);
   const user = options.user === undefined ? "u1" : options.user;
   if (user !== false) {
     t.app.globalLogic.plugins.auth.setNativeAuthSession(
@@ -129,7 +131,7 @@ describe("WelcomeScreenLogic native share save flow", () => {
 
   it("finishes the share when the queue sent the link", async () => {
     const t = await shared();
-    t.sendLink.mockResolvedValue(SAVE_RECEIPT);
+    t.sendLink.mockReturnValue(Effect.succeed(SAVE_RECEIPT));
     await t.receive(urlShare(url));
     expect(t.logic.state).toMatchObject({
       sharedSavePage: {
@@ -166,7 +168,7 @@ describe("WelcomeScreenLogic native share save flow", () => {
 
   it("returns to the dashboard from the save page", async () => {
     const t = await shared();
-    t.sendLink.mockResolvedValue(SAVE_RECEIPT);
+    t.sendLink.mockReturnValue(Effect.succeed(SAVE_RECEIPT));
     await t.receive(urlShare(url));
     t.viewModel().returnToDashboardFromSaveOverlay();
     expect(t.logic.state).toMatchObject({
@@ -181,7 +183,7 @@ describe("WelcomeScreenLogic native share save flow", () => {
 
   it("finishes an Instagram share without a child web view", async () => {
     const t = await shared();
-    t.sendLink.mockResolvedValue(SAVE_RECEIPT);
+    t.sendLink.mockReturnValue(Effect.succeed(SAVE_RECEIPT));
     await t.receive(urlShare("https://www.instagram.com/p/ABC123/"));
     expect(t.logic.state).toMatchObject({
       sharedSavePage: { processingRequestId: "proc-1" },
@@ -194,7 +196,7 @@ describe("WelcomeScreenLogic native share save flow", () => {
 
   it("keeps a link that failed to send in the queue", async () => {
     const t = await shared();
-    t.sendLink.mockRejectedValue(new Error("network down"));
+    t.sendLink.mockReturnValue(Effect.fail(new Error("network down")));
     await t.receive(urlShare(url));
     expect(t.logic.state.linkSaveQueue.items).toEqual([
       { ...queued(url, "failed"), error: "network down" },
@@ -248,8 +250,8 @@ describe("WelcomeScreenLogic native share save flow", () => {
   it("ignores the result of a share that another share replaced", async () => {
     const t = await shared();
     const sends: ((receipt: typeof SAVE_RECEIPT) => void)[] = [];
-    t.sendLink.mockImplementation(
-      () => new Promise((resolve) => sends.push(resolve)),
+    t.sendLink.mockImplementation(() =>
+      attempt(() => new Promise((resolve) => sends.push(resolve))),
     );
     await t.receive(urlShare(url));
     await t.receive(urlShare("https://example.com/b"));

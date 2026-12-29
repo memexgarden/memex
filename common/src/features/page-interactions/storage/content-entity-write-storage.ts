@@ -42,7 +42,8 @@ function toSerializableJsonObject<T extends Record<string, unknown>>(
   }
 }
 
-export async function createContentEntity(
+/** Never changes a stored row. Returns false when the ID already has one. */
+export function createContentEntity(
   db: CommonDataClient,
   params: {
     id?: string;
@@ -52,6 +53,27 @@ export async function createContentEntity(
     metadata?: Record<string, unknown>;
     now?: number;
   },
+): Effect.Effect<boolean, unknown> {
+  return Effect.gen(function* () {
+    const payload = yield* Effect.try({
+      try: () => createContentEntityPayload(params),
+      catch: (error) => error,
+    });
+    const { data, error } = yield* Effect.tryPromise({
+      try: () =>
+        db
+          .from("content_entities")
+          .upsert(payload, { onConflict: "id", ignoreDuplicates: true })
+          .select("id"),
+      catch: (error) => error,
+    });
+    if (error) return yield* Effect.fail(error);
+    return data.length > 0;
+  });
+}
+
+function createContentEntityPayload(
+  params: Parameters<typeof createContentEntity>[1],
 ) {
   const payload: {
     id?: string;
@@ -126,34 +148,38 @@ export async function createContentEntity(
     payload.updated_at = getNowIso(params.now);
   }
 
-  const serializablePayload = toSerializableJsonObject(
+  return toSerializableJsonObject(
     payload,
     `${params.type} content entity payload`,
   );
-  const { error } = await db
-    .from("content_entities")
-    .upsert(serializablePayload);
-  if (error) {
-    throw error;
-  }
-  return params.id;
 }
 
-export async function getContentEntityOwnershipForSave(
+export function getContentEntityOwnershipForSave(
   db: CommonDataClient,
   contentEntityId: string,
-): Promise<{
-  type: ContentEntity["type"];
-  user_id: string | null;
-  metadata: unknown;
-} | null> {
-  const { data, error } = await db
-    .from("content_entities")
-    .select("type, user_id, metadata")
-    .eq("id", contentEntityId)
-    .maybeSingle();
-  if (error) throw error;
-  return data ? { ...data, type: data.type as ContentEntity["type"] } : null;
+): Effect.Effect<
+  {
+    type: ContentEntity["type"];
+    external_id: string | null;
+    user_id: string | null;
+    metadata: unknown;
+  } | null,
+  unknown
+> {
+  return Effect.gen(function* () {
+    const { data, error } = yield* Effect.tryPromise({
+      try: (signal) =>
+        db
+          .from("content_entities")
+          .select("type, external_id, user_id, metadata")
+          .eq("id", contentEntityId)
+          .abortSignal(signal)
+          .maybeSingle(),
+      catch: (error) => error,
+    });
+    if (error) return yield* Effect.fail(error);
+    return data ? { ...data, type: data.type as ContentEntity["type"] } : null;
+  });
 }
 
 export async function lookupContentEntityIdForSave(

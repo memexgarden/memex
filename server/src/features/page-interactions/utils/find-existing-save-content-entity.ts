@@ -1,3 +1,4 @@
+import { isSameKindOfContent } from "@app/common/features/page-interactions/utils/is-same-kind-of-content";
 import { Effect } from "effect";
 import { attempt } from "../../core/utils/attempt";
 import type { SavedPage } from "./find-reusable-saved-page";
@@ -151,13 +152,4 @@ export function findExistingSaveContentEntity(params: {
       isPersonalWebHtmlFallback,
     };
   });
-}
-
-/** A save of a video uses the stored data of its Short, and the reverse. */
-function isSameKindOfContent(storedType: string, savedType: string): boolean {
-  const isVideo = (type: string) =>
-    type === "youtube" || type === "youtubeShorts";
-  return (
-    storedType === savedType || (isVideo(storedType) && isVideo(savedType))
-  );
 }

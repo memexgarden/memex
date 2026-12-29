@@ -31,8 +31,10 @@ import {
   replacePreviewPlayIcon,
 } from "../utils/preview-play-button";
 import { resolveTweetUrlForButton } from "../utils/tweet-status-url";
-import { resolveTweetEntityEffect } from "../utils/tweet-entity";
+import { resolveTweetEntityEffect } from "@/features/social-media/utils/tweet-entity";
+import { withRpcSignal } from "@/features/web-extension-rpc/utils/with-rpc-signal";
 import { forceSvgWhite } from "../utils/memex-logo-svg";
+import { trackSummaryStartEffect } from "../utils/track-summary-start";
 
 const INJECTED_ATTRIBUTE = "data-memex-x-video-summary-injected";
 const SUMMARY_BUTTON_LABEL = "Memex video actions";
@@ -288,6 +290,11 @@ export class XVideoSummaryContentScriptLogic extends Logic<
     return button;
   }
 
+  private postLookup = {
+    lookupFor: (signal: AbortSignal) =>
+      withRpcSignal(this.deps.bgModules.pageInteractions, signal),
+  };
+
   private openActionMenu(button: HTMLButtonElement): void {
     const video = findVideoForButton(button);
     const currentTime = video?.currentTime;
@@ -412,8 +419,17 @@ export class XVideoSummaryContentScriptLogic extends Logic<
         showLoggedOut();
         return;
       }
+      if (globalReader.isPageHelper) {
+        uiEvents.emitDetached({
+          type: "sidebarOpen",
+          tab: "notes",
+          selectorReferenceRouting: params.routing,
+          postReference: { url: tweetUrl, startTime: params.startTime },
+        });
+        return;
+      }
 
-      const tweetEntity = yield* resolveTweetEntityEffect(this.deps, {
+      const tweetEntity = yield* resolveTweetEntityEffect(this.postLookup, {
         article,
         tweetUrl,
       });
@@ -492,6 +508,14 @@ export class XVideoSummaryContentScriptLogic extends Logic<
       });
       return;
     }
+    if (this.globalReader?.isPageHelper) {
+      uiEvents.emitDetached({
+        type: "sidebarOpen",
+        tab: "summarize",
+        postReference: { url: tweetUrl },
+      });
+      return;
+    }
 
     void runTask({
       name: "openSummary",
@@ -520,7 +544,7 @@ export class XVideoSummaryContentScriptLogic extends Logic<
   }): Effect.Effect<void> {
     const { signal } = this;
     return Effect.gen({ self: this }, function* () {
-      const entity = yield* resolveTweetEntityEffect(this.deps, {
+      const entity = yield* resolveTweetEntityEffect(this.postLookup, {
         article,
         tweetUrl,
       });
@@ -615,35 +639,4 @@ export class XVideoSummaryContentScriptLogic extends Logic<
       ),
     );
   }
-}
-
-/** The onboarding progress of an opened summary is written also after a stop. */
-function trackSummaryStartEffect({
-  tweetUrl,
-  deps,
-}: {
-  tweetUrl: string;
-  deps: Pick<XVideoSummaryContentScriptLogicDeps, "bgModules">;
-}): Effect.Effect<void> {
-  return Effect.uninterruptible(
-    Effect.tryPromise({
-      try: () =>
-        deps.bgModules.onboarding.trackSummarizeStart({ url: tweetUrl }),
-      catch: (error) => error,
-    }).pipe(
-      Effect.asVoid,
-      Effect.catch((error) =>
-        Effect.sync(() =>
-          deps.bgModules.errorHandling.events.emitDetached({
-            type: "captureError",
-            error,
-            options: {
-              context: "onboarding X summary progress",
-              errorClass: "red",
-            },
-          }),
-        ),
-      ),
-    ),
-  );
 }

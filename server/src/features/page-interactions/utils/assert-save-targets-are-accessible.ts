@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { assertNoteTagsAreAccessible } from "./assert-note-tags-are-accessible";
-import { ContentEntityNotSavableError } from "./content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import { listClosedSegmentPages } from "./list-closed-segment-pages";
 import { listSaveTargetIds } from "./list-save-target-ids";
 import {

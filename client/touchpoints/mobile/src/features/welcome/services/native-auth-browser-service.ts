@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
+import { attempt } from "~/features/core/utils/with-request-limit";
 import type {
   NativeAuthBrowserResult,
   NativeAuthBrowserServiceInterface,
@@ -53,10 +56,19 @@ export class NativeAuthBrowserService implements NativeAuthBrowserServiceInterfa
 
   private loadWebBrowser(): Promise<NativeAuthBrowserModule> {
     if (!this.webBrowserPromise) {
-      this.webBrowserPromise = this.deps.loadWebBrowser().then((module) => {
-        module.maybeCompleteAuthSession();
-        return module;
-      });
+      this.webBrowserPromise = runBoundaryEffect(
+        attempt(() => this.deps.loadWebBrowser()).pipe(
+          Effect.tap((module) =>
+            Effect.sync(() => module.maybeCompleteAuthSession()),
+          ),
+          // The next sign-in loads it again.
+          Effect.onError(() =>
+            Effect.sync(() => {
+              this.webBrowserPromise = null;
+            }),
+          ),
+        ),
+      );
     }
     return this.webBrowserPromise;
   }

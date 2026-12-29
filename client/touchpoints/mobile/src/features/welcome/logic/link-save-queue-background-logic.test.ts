@@ -1,3 +1,4 @@
+import { attempt } from "~/features/core/utils/with-request-limit";
 import { Effect } from "effect";
 import { setupDependencies } from "~/features/core/tests/test-dependencies";
 import { WelcomeStorage } from "../storage/welcome-storage";
@@ -45,8 +46,8 @@ it("persists another share while sending and reports a late failure after cleanu
   const pending = Promise.withResolvers<never>();
   const save = vi
     .spyOn(services.welcomeCloud, "saveContentEntity")
-    .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue({ ok: true, processingRequestId: "sent" });
+    .mockReturnValueOnce(attempt(() => pending.promise))
+    .mockReturnValue(Effect.succeed({ ok: true, processingRequestId: "sent" }));
   const capture = vi.spyOn(services.errorHandling, "captureError");
   await logic.initialize();
   await logic.enqueue(first);

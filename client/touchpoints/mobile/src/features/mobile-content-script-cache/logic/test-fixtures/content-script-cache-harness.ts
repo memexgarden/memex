@@ -87,12 +87,23 @@ export class RuntimeServer {
     return this.requests.filter((request) => request === url).length;
   }
 
-  readonly fetch = async (url: string, init?: { cache?: "no-store" }) => {
+  readonly fetch = async (
+    url: string,
+    init?: { cache?: "no-store"; signal?: AbortSignal },
+  ) => {
     this.requests.push(url);
     if (url.endsWith("manifest.json") && init?.cache !== "no-store") {
       throw new Error("The manifest must not come from the HTTP cache");
     }
-    await this.held.get(url);
+    const held = this.held.get(url);
+    if (held) {
+      await new Promise<void>((resolve, reject) => {
+        void held.then(resolve);
+        init?.signal?.addEventListener("abort", () =>
+          reject(new Error("Aborted")),
+        );
+      });
+    }
     const body = this.bodies.get(url);
     return {
       ok: body != null,

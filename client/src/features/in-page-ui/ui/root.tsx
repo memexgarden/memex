@@ -26,7 +26,10 @@ import { useIsMobile } from "@/features/core/ui/coss/use-media-query";
 import { FontLoader } from "@/features/ui-theme/ui/font-loader";
 import { ErrorBox } from "./error-box";
 import { HighlightingTooltip } from "./highlighting-tooltip";
-import { IN_PAGE_BOTTOM_BAR_INSET } from "./phone-shell/types";
+import {
+  IN_PAGE_BOTTOM_BAR_INSET,
+  IN_PAGE_TOP_BAR_INSET,
+} from "./phone-shell/types";
 import { SaveNotification } from "./save-notification";
 import type { Props as SidebarProps } from "./sidebar";
 
@@ -388,9 +391,15 @@ export const InPageUiRoot = (props: Props) => {
               <SaveNotification
                 notification={saveNotification}
                 tagPicker={saveNotificationTagPicker}
+                topInset={
+                  props.renderMode === "mobile-browser"
+                    ? IN_PAGE_TOP_BAR_INSET
+                    : undefined
+                }
                 onAddTag={
                   mobilePageHelper
-                    ? () => mobilePageHelper.openSidebar("addTag")
+                    ? // The sidebar tags the page, not a post of its feed.
+                      undefined
                     : () => props.globalLogic.openSaveNotificationTagPicker()
                 }
                 onTagSelected={props.globalLogic.selectSaveNotificationTag}

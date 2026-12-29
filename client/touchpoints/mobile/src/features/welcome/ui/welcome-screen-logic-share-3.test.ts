@@ -80,7 +80,7 @@ async function setup(
   );
   const sendLink = vi
     .spyOn(services.welcomeCloud, "saveContentEntity")
-    .mockReturnValue(new Promise(() => undefined));
+    .mockReturnValue(Effect.never);
   const user = options.user === undefined ? "u1" : options.user;
   if (user !== false) {
     t.app.globalLogic.plugins.auth.setNativeAuthSession(
@@ -360,10 +360,9 @@ describe("WelcomeScreenLogic shared files", () => {
     const t = await setup({ inputs: { searchParams: KEY } });
     const read = deferred<string>();
     withReads(t).mockReturnValueOnce(Effect.promise(() => read.promise));
-    vi.spyOn(
-      t.app.services.welcomeCloud,
-      "saveSharedImageUrl",
-    ).mockResolvedValue(null);
+    vi.spyOn(t.app.services.welcomeCloud, "saveSharedImageUrl").mockReturnValue(
+      Effect.succeed(null),
+    );
     await t.receive(fileShare([image("a.png")]));
     await t.receive(urlShare("https://example.com/pic.png"));
     const link = expect.objectContaining({

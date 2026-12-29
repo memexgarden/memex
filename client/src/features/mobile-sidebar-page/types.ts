@@ -97,6 +97,11 @@ interface MobileSidebarPageBridgeScope extends PageHelperScopeAccess {
    * `event` is the checked event, or null when it was dropped.
    */
   onPageSidebarIntent(event: ExtUIEvent | null): void;
+  /**
+   * Reads a request for a post that the page shows but is not, when the event
+   * arrives. The result opens the post, if that page is still open.
+   */
+  readPagePost?(event: unknown): (() => void) | null;
 }
 
 export interface MobileSidebarPageBridgeDependencies {

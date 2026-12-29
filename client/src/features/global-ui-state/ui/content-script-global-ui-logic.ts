@@ -221,6 +221,19 @@ export class ContentScriptGlobalUILogic extends BaseGlobalUILogic<
     this.listen(this.events, (event) => {
       if (event.type === "page_urlChanged") {
         this.contentScriptParts.pageLoad.resetPageStateForNavigation();
+      } else if (
+        event.type === "showSaveNotification" &&
+        event.notificationType !== "highlightTooltip"
+      ) {
+        this.showSaveNotification({
+          type: event.notificationType,
+          status: event.status,
+          // The page may not follow the processing of a save.
+          saveRequest: event.saveRequest && {
+            ...event.saveRequest,
+            processingRequestId: undefined,
+          },
+        });
       }
     });
   }

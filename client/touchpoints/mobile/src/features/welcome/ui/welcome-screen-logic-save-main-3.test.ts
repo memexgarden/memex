@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type {
   ShouldStartLoadRequest,
   WebViewErrorEvent,
@@ -48,7 +49,9 @@ const settle = async (t: Setup) => {
 const mockSuccessfulSave = (t: Setup) =>
   vi
     .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-    .mockResolvedValue({ ok: true, processingRequestId: "proc-1" });
+    .mockReturnValue(
+      Effect.succeed({ ok: true, processingRequestId: "proc-1" }),
+    );
 
 const loadRequest = (url: string) =>
   ({ url, isTopFrame: true }) as unknown as ShouldStartLoadRequest;

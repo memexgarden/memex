@@ -42,7 +42,6 @@ const requireWritingUserId = (ctx: OperationContext, change: AccountChange) =>
 /**
  * Reads a tag after its write. The write is accepted, so a failed read is
  * reported but does not fail the operation: a retry would write again.
- * The storage gives no row for a failed request.
  */
 function readWrittenTag(
   ctx: OperationContext,

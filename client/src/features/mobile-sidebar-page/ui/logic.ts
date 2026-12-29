@@ -32,13 +32,14 @@ import {
 } from "../utils/page-intents";
 import {
   buildAskAiEvent,
-  buildSelectorNotesEvent,
   buildSidebarCommandEvent,
+  openSelectorNotes,
 } from "../utils/sidebar-command-events";
 import { isLibraryPageUrl } from "./page-entity-helpers";
 import { MobileSidebarPanelPlugin } from "./mobile-sidebar-panel-plugin";
 import { savePageAndReport, savePageWithHelper } from "./page-save";
 import { PageWork } from "./page-work";
+import { openPagePostEffect, type PagePost, readPagePost } from "./page-post";
 import {
   findSavedPage,
   loadAuthoritativePageItems,
@@ -128,6 +129,7 @@ export class MobileSidebarPageLogic extends Logic<
         onPageSaveSettled: this.refreshPageSavedState,
         onPageReportsSaved: this.refreshPageSavedState,
         onPageSidebarIntent: this.handlePageSidebarIntent,
+        readPagePost: this.readPagePost,
       },
       reportError: this.reportError,
     });
@@ -505,31 +507,40 @@ export class MobileSidebarPageLogic extends Logic<
    * event runs now, and the command that follows only opens the panel.
    */
   private handlePageSidebarIntent = (event: ExtUIEvent | null): void => {
-    this.pendingPageIntents = addPageIntent(this.pendingPageIntents, {
-      at: Date.now(),
-      isAccepted: event != null,
-    });
+    this.addPageIntent(event != null);
     if (!event) {
       return;
     }
     this.plugins.panel.runWhenSidebarMounted(() => {
       if (event.type === "dashboardSelectorNoteViewRequested") {
-        this.openSelectorNotes(event.selectorId);
+        openSelectorNotes(this.deps.context, event.selectorId);
         return;
       }
       this.deps.context.events.emitDetached(event);
     });
   };
 
-  /** Opens the notes on a highlight's note, as the dashboard's "view note". */
-  private openSelectorNotes(selectorId: string): void {
-    const { globalLogic, events } = this.deps.context;
-    events.emitDetached(
-      buildSelectorNotesEvent(
-        globalLogic.plugins.highlightAnchoring,
-        selectorId,
-      ),
-    );
+  private addPageIntent(isAccepted: boolean): void {
+    const intent = { at: Date.now(), isAccepted };
+    this.pendingPageIntents = addPageIntent(this.pendingPageIntents, intent);
+  }
+
+  private readPagePost = (event: unknown): (() => void) | null => {
+    const { scope } = this;
+    const post = readPagePost(event, scope?.pageUrl);
+    if (!post) return null;
+    return () => {
+      if (this.scope === scope) this.openPagePost(post);
+    };
+  };
+
+  private openPagePost(post: PagePost): void {
+    this.addPageIntent(true);
+    this.pageWork.start({
+      kind: "post",
+      context: "mobile-sidebar:open-post",
+      work: openPagePostEffect(this.deps.context, this.plugins.panel, post),
+    });
   }
 
   private runCommand(command: SidebarCommand): void {
@@ -561,7 +572,7 @@ export class MobileSidebarPageLogic extends Logic<
       scope &&
       isInPageScope(globalLogic.state, scope, selectorId)
     ) {
-      this.openSelectorNotes(selectorId);
+      openSelectorNotes(this.deps.context, selectorId);
       return;
     }
     if (action === "askAi") {

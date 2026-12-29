@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type { AuthSessionPayload } from "@app/common/features/auth/services/types";
 import { MOBILE_AUTH_SESSION_SYNC_MESSAGE_TYPE } from "@app/common/features/auth/types";
 import { NativeOAuthService } from "../services/native-oauth-service";
@@ -55,7 +56,7 @@ const setup = async (refresh: () => Promise<Response>) => {
   );
   const sendLink = vi
     .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-    .mockResolvedValue(RECEIPT);
+    .mockReturnValue(Effect.succeed(RECEIPT));
   await t.flush();
   return { t, sendLink, auth: t.app.globalLogic.plugins.auth };
 };
@@ -106,7 +107,7 @@ describe("WelcomeScreenLogic share without a valid session", () => {
     test = await setup(refuseSession);
     const { t, sendLink, auth } = test;
     // A first link that could not be sent stays on the device.
-    sendLink.mockRejectedValueOnce(new Error("Server down"));
+    sendLink.mockReturnValueOnce(Effect.fail(new Error("Server down")));
     auth.setNativeAuthSession(sessionExpiringIn(3600));
     await settle(t);
     expect(t.logic.state.linkSaveQueue.items).toMatchObject([

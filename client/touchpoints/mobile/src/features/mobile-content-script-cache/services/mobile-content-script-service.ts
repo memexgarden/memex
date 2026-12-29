@@ -9,7 +9,7 @@ export class MobileContentScriptService implements MobileContentScriptServiceInt
 
   fetch(
     url: string,
-    init?: { cache?: "no-store" },
+    init?: { cache?: "no-store"; signal?: AbortSignal },
   ): Promise<MobileContentScriptFetchResponse> {
     return this.deps.fetch(url, init);
   }

@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { EventEmitter } from "@app/common/features/core/events/event-emitter";
 import { MemoryLoggerService } from "@app/common/features/core/services/memory-logger-service";
 import type { ExtUIEvent } from "@/features/core/live/ui/types";
+import { buildVideoTimestampSelector } from "@/features/core/utils/video-timestamp-note";
 import type { EditorCommandRequest } from "../types";
 import {
   DashboardEditorCommandsLogic,
@@ -16,6 +17,7 @@ async function setup(options?: {
   hasEditor?: boolean;
   acceptsContent?: boolean;
   holdContent?: Promise<void>;
+  initialEventBatch?: DashboardEditorCommandsInputs["initialEventBatch"];
 }) {
   const steps: string[] = [];
   const pending: EditorCommandRequest[] = [];
@@ -53,11 +55,11 @@ async function setup(options?: {
       steps.push("open search");
     },
     shouldBlockAgentChat: () => false,
-    openNotesRoute: () => {
-      steps.push("open notes");
+    openNotesRoute: ({ contentEntityId }) => {
+      steps.push(`open notes of ${contentEntityId}`);
     },
     events,
-    initialEventBatch: undefined,
+    initialEventBatch: options?.initialEventBatch,
     dashboardContext: "dashboard",
     initialFocusedColumn: "search",
     initialRouteThreadRequest: undefined,
@@ -144,4 +146,35 @@ describe("DashboardEditorCommandsLogic", () => {
 
     expect(steps).toEqual(["queue", "open agent-chat"]);
   });
+
+  it.each([
+    ["an open dashboard", false],
+    ["a dashboard that opens", true],
+  ])(
+    "opens the notes of the post for a timestamp in %s when the page has no item",
+    async (_name, isOpening) => {
+      const request = {
+        target: "notes" as const,
+        contentEntityId: "timestamp",
+        contentEntity: await buildVideoTimestampSelector({
+          target: { id: "post", external_id: "11" },
+          externalId: "11",
+          startTime: 5,
+          color: 1,
+        }),
+      };
+      const event = {
+        ...request,
+        type: "dashboardMentionRequested",
+      } as ExtUIEvent;
+      const { logic, steps } = await setup({
+        hasEditor: !isOpening,
+        initialEventBatch: isOpening ? { id: 1, events: [event] } : undefined,
+      });
+
+      if (!isOpening) await logic.addMentionToDashboardEditor(request);
+
+      expect(steps).toContain("open notes of post");
+    },
+  );
 });

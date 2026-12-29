@@ -1,3 +1,4 @@
+import { attempt } from "~/features/core/utils/with-request-limit";
 import { Effect } from "effect";
 import type { Services } from "../types";
 import { TestErrorHandlingService } from "~/features/error-handling/services/test-error-handling-service";
@@ -171,9 +172,9 @@ export function setupTestServices(): Services {
       setBackgroundColor: async () => undefined,
     },
     welcomeCloud: {
-      savePageAnnotation: unmocked,
-      saveContentEntity: unmocked,
-      saveSharedImageUrl: unmocked,
+      savePageAnnotation: () => attempt(unmocked),
+      saveContentEntity: () => attempt(unmocked),
+      saveSharedImageUrl: () => attempt(unmocked),
     },
   };
 }

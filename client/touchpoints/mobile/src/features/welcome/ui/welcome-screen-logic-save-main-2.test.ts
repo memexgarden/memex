@@ -1,3 +1,4 @@
+import { attempt } from "~/features/core/utils/with-request-limit";
 import { Effect } from "effect";
 import type {
   ShouldStartLoadRequest,
@@ -71,7 +72,9 @@ const mockCloudSave = (t: Setup, result?: typeof receipt) =>
   vi
     .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
     .mockImplementation(() =>
-      result ? Promise.resolve(result) : new Promise<never>(() => undefined),
+      attempt(() =>
+        result ? Promise.resolve(result) : new Promise<never>(() => undefined),
+      ),
     );
 
 const openChildPage = (t: Setup) =>
@@ -219,7 +222,7 @@ describe("WelcomeScreenLogic saved pages, queue and dashboard return", () => {
       t = await setup();
       const cloudSave = vi
         .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-        .mockRejectedValueOnce(new Error("Server down"));
+        .mockReturnValueOnce(Effect.fail(new Error("Server down")));
       await signIn(t, makeSession("user-1"));
       await t.app.background.linkSaveQueue.enqueue({
         id: "q1",
@@ -239,7 +242,7 @@ describe("WelcomeScreenLogic saved pages, queue and dashboard return", () => {
         ],
       });
 
-      cloudSave.mockResolvedValue(receipt);
+      cloudSave.mockReturnValue(Effect.succeed(receipt));
       const stateBeforeRetry = { ...t.logic.state };
       await t.logic.retryQueuedSave("q1");
       await settle(t);

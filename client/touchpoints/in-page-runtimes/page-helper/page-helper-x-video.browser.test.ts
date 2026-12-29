@@ -25,15 +25,35 @@ const iconModule = await loadIcons(
 );
 
 const PAGE = `
+  import { createElement as h } from "react";
+  import { createRoot } from "react-dom/client";
+  import { createAppRuntimeConfig } from "@/features/core/live/create-app-runtime-config";
+  import { createPublicFrontendApp } from "@/features/core/live/create-public-frontend-app";
+  import { FrontendAppProvider } from "@/features/core/ui/frontend-app-context";
+  import { ConsoleLoggerService } from "@app/common/features/core/services/console-logger-service";
+  import { createContainerInShadowRoot } from "@/features/in-page-ui/ui/shadow-dom-container";
+  import { SidebarRuntimeCoreShell } from "../sidebar-runtime/core-shell";
   import { CallbackErrorHandlingService } from "@/features/error-handling/services/callback-error-handling-service";
   import { DirectRpcTransport } from "@/features/web-extension-rpc/utils/transports/direct";
   import { createMount } from "@/features/in-page-ui/ui/shadow-dom-mount";
-  import { mobileMountCss } from "../sidebar-runtime/runtime-globals";
+  import { mobileBarsContainerCss, mobileMountCss } from "../sidebar-runtime/runtime-globals";
   import { installMobilePageHelperHost } from "./bridge";
   import { mountPageHelperTools } from "./mount-page-tools";
   ${iconModule}
   globalThis.sidebarActions = [];
   const sidebar = { openSidebar: (action) => sidebarActions.push(action) };
+  const bars = createMount({
+    hostElementId: "bars-host",
+    containerElementId: "bars",
+    hostElementCss: mobileMountCss,
+    containerElementCss: mobileBarsContainerCss,
+  });
+  const { app } = createPublicFrontendApp({
+    runtimeConfig: createAppRuntimeConfig(),
+    logger: new ConsoleLoggerService({ minLevel: "error" }),
+  });
+  createRoot(bars.container).render(
+    h(FrontendAppProvider, { app }, h(SidebarRuntimeCoreShell, { sidebar })));
   globalThis.startPage = async (hasIcons) => {
     const transport = new DirectRpcTransport();
     await mountPageHelperTools({
@@ -45,13 +65,12 @@ const PAGE = `
       renderMode: "mobile-browser",
       sidebar,
       inlineIcons: hasIcons ? MOBILE_SIDEBAR_INLINE_ICONS : {},
-      createMount: () => createMount({
-        hostElementId: "page-tools-host",
+      createMount: () => createContainerInShadowRoot({
+        mount: bars,
         containerElementId: "page-tools",
-        hostElementCss: mobileMountCss,
         containerElementCss: mobileMountCss,
       }),
-      removeMount: (mount) => mount.remove(),
+      removeMount: ({ container }) => container.remove(),
       isCurrent: () => true,
       unmountContentScript() {},
       onMount() {},
@@ -107,10 +126,18 @@ it(
     await summarize.waitFor();
     expect(await page.getByText(LOGO_FAILURE).count()).toBe(0);
 
-    await page.getByRole("menuitem", { name: "Transcript" }).tap();
-    await expect
-      .poll(() => page.evaluate(() => sidebarActions))
-      .toEqual(["open"]);
+    for (const [name, actions] of [
+      ["Transcript", ["open"]],
+      ["Summarize", ["open", "askAi"]],
+    ] as const) {
+      const action = page.getByRole("menuitem", { name });
+      if (!(await action.isVisible())) await button.tap();
+      await action.tap();
+      await expect
+        .poll(() => page.evaluate(() => sidebarActions))
+        .toEqual(actions);
+      await action.waitFor({ state: "hidden" });
+    }
   },
   TEST_TIMEOUT_MS,
 );

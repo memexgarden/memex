@@ -111,6 +111,7 @@ function setupPageTools(options: PageToolsOptions) {
           ?.localConfig?.defaultColor,
       cacheEntities: (entities) =>
         globalLogic.addContentEntitiesToCache(entities),
+      isPageHelper: true,
     });
     if (errorListener)
       services.xVideoSummary?.onErrorListenerReady(errorListener);

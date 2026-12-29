@@ -97,15 +97,11 @@ const saveSharedImageUrlForDashboard = (
       );
     }
 
-    const imageItem = yield* Effect.tryPromise({
-      try: () =>
-        deps.services.welcomeCloud.saveSharedImageUrl({
-          url,
-          functionsUrl: getNativeFunctionsUrl(deps),
-          publishableKey: getNativePublishableKey(deps),
-          authSession: saveAuthSession,
-        }),
-      catch: (error) => error,
+    const imageItem = yield* deps.services.welcomeCloud.saveSharedImageUrl({
+      url,
+      functionsUrl: getNativeFunctionsUrl(deps),
+      publishableKey: getNativePublishableKey(deps),
+      authSession: saveAuthSession,
     });
 
     const currentAuth = getEffectiveNativeAuthSession(deps);

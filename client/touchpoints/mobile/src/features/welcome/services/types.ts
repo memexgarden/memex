@@ -184,12 +184,11 @@ export interface WelcomeCloudServiceInterface {
   savePageAnnotation(
     params: Omit<WelcomeCloudSaveParams, "url">,
     body: SaveContentInput,
-  ): Promise<SaveContentOutput>;
-  saveContentEntity(params: WelcomeCloudSaveParams): Promise<{
-    ok: true;
-    processingRequestId: string;
-  }>;
+  ): Effect.Effect<SaveContentOutput, unknown>;
+  saveContentEntity(
+    params: WelcomeCloudSaveParams,
+  ): Effect.Effect<{ ok: true; processingRequestId: string }, unknown>;
   saveSharedImageUrl(
     params: WelcomeCloudSaveParams,
-  ): Promise<WelcomeCloudImageResult | null>;
+  ): Effect.Effect<WelcomeCloudImageResult | null, unknown>;
 }

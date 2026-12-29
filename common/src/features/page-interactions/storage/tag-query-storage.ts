@@ -1,6 +1,7 @@
-import { Effect } from "effect";
+import { Array as Arr, Effect } from "effect";
 import { readDatabase } from "../../core/storage/storage-read";
 import { runBoundaryEffect } from "../../core/utils/boundary-effect";
+import { DEFAULT_IN_FILTER_BATCH_SIZE } from "../../core/utils/in-filter";
 import type { TagEntity } from "@app/common/features/page-interactions/types";
 import type { SpecialTagType } from "@app/common/features/content-tags/types";
 import {
@@ -144,6 +145,7 @@ export async function getSpecialTagTypeMapByIds(
   }, {});
 }
 
+/** A missing tag gives no entry. A failed request is a failure. */
 export function getTagEntities(
   db: CommonDataClient,
   tag_ids: string[],
@@ -169,19 +171,24 @@ export function getTagEntities(
         console.warn(invalidTagIdsMessage);
       }
 
-      const validTagIds = [...new Set(tag_ids.filter(isUuidString))];
-      if (validTagIds.length === 0) {
-        return [];
-      }
-
-      const data = yield* readDatabase(() =>
-        db
-          .from("user_tags")
-          .select("*")
-          .or(`user_id.eq.${userId},user_id.is.null`)
-          .in("id", validTagIds),
-      ).pipe(Effect.catchDefect(() => Effect.succeed(null)));
-      return (data ?? []).map((row) => mapTagRowToEntity(row));
+      const validTagIds = [
+        ...new Set(tag_ids.filter(isUuidString).map((id) => id.toLowerCase())),
+      ];
+      const batches = yield* Effect.forEach(
+        // One request with many IDs has a URL that is too long.
+        Arr.chunksOf(validTagIds, DEFAULT_IN_FILTER_BATCH_SIZE),
+        (batch) =>
+          readDatabase(() =>
+            db
+              .from("user_tags")
+              .select("*")
+              .or(`user_id.eq.${userId},user_id.is.null`)
+              .in("id", batch),
+          ),
+      );
+      return batches.flatMap((rows) =>
+        (rows ?? []).map((row) => mapTagRowToEntity(row)),
+      );
     }),
     options,
   );

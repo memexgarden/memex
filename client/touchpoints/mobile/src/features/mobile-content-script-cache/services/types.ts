@@ -8,13 +8,13 @@ export interface MobileContentScriptFetchResponse {
 export interface MobileContentScriptServiceInterface {
   fetch(
     url: string,
-    init?: { cache?: "no-store" },
+    init?: { cache?: "no-store"; signal?: AbortSignal },
   ): Promise<MobileContentScriptFetchResponse>;
 }
 
 export interface MobileContentScriptServiceDeps {
   fetch: (
     url: string,
-    init?: { cache?: "no-store" },
+    init?: { cache?: "no-store"; signal?: AbortSignal },
   ) => Promise<MobileContentScriptFetchResponse>;
 }

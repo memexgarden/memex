@@ -142,7 +142,7 @@ describe("PageInteractionsBackgroundLogic tags", { timeout: 30_000 }, () => {
       expect(await app.tagNames()).toEqual(names);
       expect(await app.tagIdsOfPage()).toHaveLength(attached);
       expect(app.captureError).toHaveBeenCalledExactlyOnceWith(
-        expect.any(Error),
+        expect.objectContaining({ message: "Error: offline" }),
         {
           context: "page-interactions:read-written-tag",
           errorClass: "yellow",

@@ -15,7 +15,7 @@ import { normalizeAnnotationReferenceIds } from "../utils/normalize-annotation-r
 import { normalizeAnnotationTagIds } from "../utils/normalize-annotation-tag-ids";
 import { assertUnsavedReferencesCanBeSaved } from "../utils/assert-unsaved-references-can-be-saved";
 import { belongsToAnotherAccount } from "../utils/belongs-to-another-account";
-import { ContentEntityNotSavableError } from "../utils/content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import { getContentEntityById } from "../utils/get-content-entity-by-id";
 import type { FunctionHandlerDeps } from "../../core/handlers/types";
 import { getContentEntityCreatedAt } from "@app/common/features/page-interactions/utils/content-entity-created-at";

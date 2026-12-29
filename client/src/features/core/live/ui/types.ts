@@ -252,6 +252,8 @@ export type ExtUIEvent =
       settingsSearchQuery?: string;
       searchQuery?: string;
       readerContent?: ReaderSidebarContent;
+      /** A post that the phone sidebar looks up itself, by its address. */
+      postReference?: { url: string; startTime?: number };
       imageBase64?: string;
       showPlaceholder?: boolean;
       forceOpen?: boolean;

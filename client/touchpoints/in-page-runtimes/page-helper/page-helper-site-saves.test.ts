@@ -110,6 +110,12 @@ it.each(FEED_SITES)(
   40_000,
 );
 
+/** What the save notice on the page says. */
+const readNotice = () =>
+  Array.from(document.querySelectorAll("div"))
+    .map(({ shadowRoot }) => shadowRoot?.textContent ?? "")
+    .join("");
+
 /** Mounts the page tools as the phone does, for the first account. */
 async function mountTools(page: Awaited<ReturnType<typeof openSite>>) {
   await page.closePageTools();
@@ -242,6 +248,9 @@ it("saves a TikTok video from its menu and shows the save", async () => {
     { timeout: 15_000 },
   );
   await vi.waitFor(() => expect(statuses).toEqual(["saving", "success"]));
+  await vi.waitFor(() =>
+    expect(readNotice()).toContain("Saved Tiktok to Memex"),
+  );
   expect(page.failures).toEqual([]);
 }, 40_000);
 
@@ -266,5 +275,8 @@ it("saves a liked Facebook reel and asks the page for its notice", async () => {
   await vi.waitFor(() => expect(statuses).toEqual(["saving", "success"]), {
     timeout: 15_000,
   });
+  await vi.waitFor(() =>
+    expect(readNotice()).toContain("Saved Facebook Reel to Memex"),
+  );
   expect(page.failures).toEqual([]);
 }, 40_000);

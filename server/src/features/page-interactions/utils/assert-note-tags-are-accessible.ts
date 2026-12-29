@@ -6,7 +6,7 @@ import {
 import { isSaveContentUrlInput } from "../../core/utils/is-save-content-url-input";
 import type { SharingStorageInterface } from "../../sharing/storage/types";
 import type { ViewsStorageInterface } from "../../views/storage/types";
-import { ContentEntityNotSavableError } from "./content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import { getNonSelectorUnsavedReferences } from "./get-non-selector-unsaved-references";
 import { normalizeAnnotationTagIds } from "./normalize-annotation-tag-ids";
 import { isUuidString } from "./save-content-entity-shared";

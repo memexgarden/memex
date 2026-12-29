@@ -222,7 +222,7 @@ test("another account cannot change a private selector by row ID", async () => {
   });
   await logic.cleanup();
   await expect(saving).rejects.toThrow(
-    `Content entity ${data.id} cannot be saved`,
+    "This item cannot be saved to your account.",
   );
   expect(await selector()).toEqual(before);
 });

@@ -254,15 +254,21 @@ export class DashboardEditorCommandsLogic extends Logic<
       return;
     }
     if (request.target === "notes") {
-      const referenceOperation = request.operations.find(
+      const reference = request.operations.find(
         (operation) => operation.type === "insertReference",
       );
+      // The first command of a dashboard has its references in the content.
+      const content = request.operations.find(
+        (operation) => operation.type === "setDocumentContent",
+      );
+      const item = reference?.contentEntity ?? content?.contentEntities?.[0];
       this.currentInputs.openNotesRoute({
         contentEntityId:
           this.currentInputs.getCurrentContentEntityId() ??
-          (referenceOperation?.type === "insertReference"
-            ? referenceOperation.contentEntityId
-            : undefined),
+          // A highlight or timestamp has no notes view; its item has.
+          (item?.type === "selector"
+            ? item.target_id
+            : (reference?.contentEntityId ?? item?.id)),
       });
     }
   }

@@ -32,7 +32,7 @@ const PAGE = `
   import { createContainerInShadowRoot } from "@/features/in-page-ui/ui/shadow-dom-container";
   import { createMount } from "@/features/in-page-ui/ui/shadow-dom-mount";
   import { SidebarRuntimeCoreShell } from "../sidebar-runtime/core-shell";
-  import { mobileMountCss } from "../sidebar-runtime/runtime-globals";
+  import { mobileBarsContainerCss, mobileMountCss } from "../sidebar-runtime/runtime-globals";
   import { installMobilePageHelperHost } from "./bridge";
   import { mountPageHelperTools } from "./mount-page-tools";
 
@@ -40,7 +40,7 @@ const PAGE = `
     hostElementId: "bars-host",
     containerElementId: "bars",
     hostElementCss: mobileMountCss,
-    containerElementCss: mobileMountCss,
+    containerElementCss: mobileBarsContainerCss,
   });
   const sidebar = { openSidebar() {} };
   const showBars = () => {

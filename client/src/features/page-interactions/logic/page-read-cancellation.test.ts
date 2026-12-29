@@ -209,7 +209,7 @@ it("reads the AI connections only for a caller that still waits for the finished
   expect(app.paths).toEqual([SAVE_STATUS, SAVES, SAVE_STATUS]);
 });
 
-it.each(reads.filter(([name]) => name !== "tags"))(
+it.each(reads)(
   "gives the caller the failure of the %s request",
   async (_name, path, read) => {
     const { holdNext, pages } = await setup();
@@ -223,13 +223,3 @@ it.each(reads.filter(([name]) => name !== "tags"))(
     await result;
   },
 );
-
-it("still gives no tags when the tag request fails", async () => {
-  const { holdNext, pages } = await setup();
-  const gate = holdNext("user_tags");
-  const result = pages.getTagEntities({ tag_ids: [id] });
-  await gate.reached;
-  gate.fail(new Error("connection lost"));
-
-  await expect(result).resolves.toEqual([]);
-});

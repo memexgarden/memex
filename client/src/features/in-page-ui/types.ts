@@ -42,6 +42,8 @@ export interface SaveNotificationProps {
   onCloseTagPicker?: () => void;
   onInteractionChange?: (kind: "hover" | "focus", active: boolean) => void;
   tagShortcut?: KeyboardShortcut;
+  /** Room for a bar at the top of the page. */
+  topInset?: string;
 }
 
 /** What the standby needs from the account to stand in for the in-page UI. */

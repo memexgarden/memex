@@ -86,14 +86,6 @@ const metadataWrites: Array<{
   write: (storage: World["storage"]) => Promise<unknown>;
 }> = [
   {
-    name: "saveContentEntity of new content",
-    row: null,
-    target: "content_entities",
-    metadataKey: "metadata",
-    write: (storage) =>
-      storage.saveContentEntity({ data: pageWithBodies, userId: USER_ID }),
-  },
-  {
     name: "saveContentEntity of stored content",
     row: ownedPage,
     target: "memex_write_content_entity_metadata",

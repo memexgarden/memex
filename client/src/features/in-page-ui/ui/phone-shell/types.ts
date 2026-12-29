@@ -85,3 +85,7 @@ export const PHONE_SHELL_BOTTOM_BAR_INSET = `calc(3.75rem + ${BOTTOM_SAFE_AREA})
 
 /** The same space inside a website, which can change the size of a rem. */
 export const IN_PAGE_BOTTOM_BAR_INSET = `calc(60px + ${BOTTOM_SAFE_AREA})`;
+
+/** The top bar inside a website, for a notice below it. */
+export const IN_PAGE_TOP_BAR_INSET =
+  "calc(60px + env(safe-area-inset-top, 0px))";

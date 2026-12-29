@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type { MobileContentScriptServiceInterface } from "../services/types";
 import type { MobileContentScriptManifest } from "../types";
 import { getNetworkDrawerTarget } from "./cache-metadata";
@@ -29,58 +30,74 @@ export function getNetworkRuntime(
  * Downloads the core script when the manifest has another version. Returns
  * the new version, or null when nothing changed.
  */
-export async function refreshNetworkRuntime(deps: {
+export function refreshNetworkRuntime(deps: {
   service: MobileContentScriptServiceInterface;
   manifestUrl: string;
   appVersion: string;
   isProduction: boolean;
   state: NetworkRuntimeState;
   chunkState: Pick<DrawerChunkState, "memorySources">;
-}): Promise<string | null> {
+}): Effect.Effect<string | null, unknown> {
   const { state } = deps;
-  assertCompatibleUrl({
-    manifestUrl: deps.manifestUrl,
-    isProduction: deps.isProduction,
-  });
-  const manifest = await fetchCompatibleManifest(deps);
-  const firstStage = getFirstStageManifest(manifest);
-  if (
-    state.source &&
-    state.manifest?.version === manifest.version &&
-    getFirstStageManifest(state.manifest).scriptUrl === firstStage.scriptUrl
-  ) {
-    return null;
-  }
+  return Effect.gen(function* () {
+    yield* Effect.try({
+      try: () =>
+        assertCompatibleUrl({
+          manifestUrl: deps.manifestUrl,
+          isProduction: deps.isProduction,
+        }),
+      catch: (error) => error,
+    });
+    const manifest = yield* fetchCompatibleManifest(deps);
+    const firstStage = yield* Effect.try({
+      try: () => getFirstStageManifest(manifest),
+      catch: (error) => error,
+    });
+    if (
+      state.source &&
+      state.manifest?.version === manifest.version &&
+      getFirstStageManifest(state.manifest).scriptUrl === firstStage.scriptUrl
+    ) {
+      return null;
+    }
 
-  const source = await fetchScript({
-    service: deps.service,
-    stage: firstStage,
+    const source = yield* fetchScript({
+      service: deps.service,
+      stage: firstStage,
+    });
+    state.manifest = manifest;
+    state.source = source;
+    state.drawerSource = null;
+    dropMemoryChunks(deps.chunkState, [manifest.version]);
+    return manifest.version;
   });
-  state.manifest = manifest;
-  state.source = source;
-  state.drawerSource = null;
-  dropMemoryChunks(deps.chunkState, [manifest.version]);
-  return manifest.version;
 }
 
-export async function ensureNetworkDrawerReady(
+export function ensureNetworkDrawerReady(
   deps: {
     service: MobileContentScriptServiceInterface;
     state: Pick<NetworkRuntimeState, "manifest" | "drawerSource">;
   },
   runtimeVersion: string | undefined,
-): Promise<void> {
+): Effect.Effect<void, unknown> {
   const { service, state } = deps;
-  const manifest = state.manifest;
-  const { drawer } = getNetworkDrawerTarget(manifest, runtimeVersion);
-  if (state.drawerSource) {
-    return;
-  }
-  const source = await fetchScript({ service, stage: drawer });
-  if (manifest !== state.manifest) {
-    throw new Error("Mobile sidebar runtime changed during drawer download");
-  }
-  state.drawerSource = source;
+  return Effect.gen(function* () {
+    const manifest = state.manifest;
+    const { drawer } = yield* Effect.try({
+      try: () => getNetworkDrawerTarget(manifest, runtimeVersion),
+      catch: (error) => error,
+    });
+    if (state.drawerSource) {
+      return;
+    }
+    const source = yield* fetchScript({ service, stage: drawer });
+    if (manifest !== state.manifest) {
+      return yield* Effect.fail(
+        new Error("Mobile sidebar runtime changed during drawer download"),
+      );
+    }
+    state.drawerSource = source;
+  });
 }
 
 export function getNetworkDrawerSource(

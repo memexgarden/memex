@@ -7,14 +7,23 @@ import {
 } from "@app/common/features/core/utils/instance/oauth-callback";
 import { toAuthSessionPayload } from "@app/common/features/core/utils/instance/memex-auth-payload";
 import type { AuthSessionPayload } from "@app/common/features/auth/services/types";
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
 import { AuthSessionRejected } from "../utils/auth-session-rejected";
 import { calculateSha256Base64 } from "../../core/utils/sha256";
+import { attempt, withRequestLimit } from "../../core/utils/with-request-limit";
 import type { NativeOAuthProvider, NativeOAuthServiceInterface } from "./types";
 
 type GoogleSigninApi =
   (typeof import("@react-native-google-signin/google-signin"))["GoogleSignin"];
 
 type NativeOAuthPlatform = "ios" | "android";
+
+/** Longer than the wait of the link queue, which shows its own message. */
+const REQUEST_LIMIT = {
+  timeoutMs: 60_000,
+  timeoutMessage:
+    "The sign-in server did not answer. Check your connection and try again.",
+};
 
 export interface NativeOAuthServiceDependencies {
   platform: NativeOAuthPlatform;
@@ -39,107 +48,128 @@ export class NativeOAuthService implements NativeOAuthServiceInterface {
 
   constructor(private readonly deps: NativeOAuthServiceDependencies) {}
 
-  async signInWithGoogle(): Promise<AuthSessionPayload> {
-    if (this.deps.isExpoGo) {
-      throw new Error(
-        "Google sign-in requires a development build or production app. Expo Go is not supported.",
-      );
-    }
+  signInWithGoogle(): Promise<AuthSessionPayload> {
+    return runBoundaryEffect(
+      Effect.gen({ self: this }, function* () {
+        if (this.deps.isExpoGo) {
+          return yield* Effect.fail(
+            new Error(
+              "Google sign-in requires a development build or production app. Expo Go is not supported.",
+            ),
+          );
+        }
 
-    const googleSignin = await this.getGoogleSignin();
-    this.configureGoogleSignin(googleSignin);
+        const googleSignin = yield* attempt(() => this.getGoogleSignin());
+        yield* Effect.try({
+          try: () => this.configureGoogleSignin(googleSignin),
+          catch: (error) => error,
+        });
 
-    if (this.deps.platform === "android") {
-      await googleSignin.hasPlayServices({
-        showPlayServicesUpdateDialog: true,
-      });
-    }
+        if (this.deps.platform === "android") {
+          yield* attempt(() =>
+            googleSignin.hasPlayServices({
+              showPlayServicesUpdateDialog: true,
+            }),
+          );
+        }
 
-    try {
-      await googleSignin.signOut();
-    } catch (error) {
-      logNativeMobileOAuth("native-google-sign-in:sign-out-skipped", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+        yield* attempt(() => googleSignin.signOut()).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() =>
+              logNativeMobileOAuth("native-google-sign-in:sign-out-skipped", {
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            ),
+          ),
+        );
 
-    const signInResult = await googleSignin.signIn();
-    if (signInResult.type !== "success") {
-      throw new Error("OAuth login cancelled");
-    }
+        const signInResult = yield* attempt(() => googleSignin.signIn());
+        if (signInResult.type !== "success") {
+          return yield* Effect.fail(new Error("OAuth login cancelled"));
+        }
 
-    const idToken = signInResult.data.idToken;
-    if (!idToken) {
-      throw new Error("Native Google sign-in did not return an ID token");
-    }
+        const idToken = signInResult.data.idToken;
+        if (!idToken) {
+          return yield* Effect.fail(
+            new Error("Native Google sign-in did not return an ID token"),
+          );
+        }
 
-    return this.exchange("id_token", {
-      provider: "google",
-      id_token: idToken,
-    });
+        return yield* this.exchange("id_token", {
+          provider: "google",
+          id_token: idToken,
+        });
+      }),
+    );
   }
 
-  async requestAuthorizeUrl(params: {
+  requestAuthorizeUrl(params: {
     provider: NativeOAuthProvider;
     callbackUrl: string;
     scopes?: string;
     linkAccessToken?: string;
   }): Promise<string> {
-    const callback = new URL(params.callbackUrl);
-    const requestId = globalThis.expo.uuidv4();
-    const verifier = Array.from({ length: 3 }, () =>
-      globalThis.expo.uuidv4().replace(/-/g, ""),
-    ).join("");
-    callback.searchParams.set("memex_native_oauth", requestId);
-    callback.searchParams.set("memex_native_provider", params.provider);
-    const authorize = new URL(
-      params.linkAccessToken
-        ? "/api/v1/auth/user/identities/authorize"
-        : "/api/v1/auth/authorize",
-      this.deps.apiUrl,
-    );
-    authorize.searchParams.set(
-      "provider",
-      params.provider === "twitter" ? "x" : params.provider,
-    );
-    authorize.searchParams.set("redirect_to", callback.href);
-    if (params.scopes) authorize.searchParams.set("scopes", params.scopes);
-    authorize.searchParams.set("code_challenge_method", "S256");
-    const challenge = calculateSha256Base64(verifier)
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
-    authorize.searchParams.set("code_challenge", challenge);
-    // One pending request per instance. Starting again replaces an abandoned
-    // login, and a return from an older login cannot consume the new proof.
-    await AsyncStorage.setItem(
-      this.proofKey,
-      JSON.stringify({
-        requestId,
-        verifier,
-        provider: params.provider,
-        callback: callback.href.split("?")[0],
-        expiresAt: Date.now() + 10 * 60 * 1000,
+    return runBoundaryEffect(
+      Effect.gen({ self: this }, function* () {
+        const callback = new URL(params.callbackUrl);
+        const requestId = globalThis.expo.uuidv4();
+        const verifier = Array.from({ length: 3 }, () =>
+          globalThis.expo.uuidv4().replace(/-/g, ""),
+        ).join("");
+        callback.searchParams.set("memex_native_oauth", requestId);
+        callback.searchParams.set("memex_native_provider", params.provider);
+        const authorize = new URL(
+          params.linkAccessToken
+            ? "/api/v1/auth/user/identities/authorize"
+            : "/api/v1/auth/authorize",
+          this.deps.apiUrl,
+        );
+        authorize.searchParams.set(
+          "provider",
+          params.provider === "twitter" ? "x" : params.provider,
+        );
+        authorize.searchParams.set("redirect_to", callback.href);
+        if (params.scopes) authorize.searchParams.set("scopes", params.scopes);
+        authorize.searchParams.set("code_challenge_method", "S256");
+        const challenge = calculateSha256Base64(verifier)
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_")
+          .replace(/=+$/, "");
+        authorize.searchParams.set("code_challenge", challenge);
+        // One pending request per instance. Starting again replaces an abandoned
+        // login, and a return from an older login cannot consume the new proof.
+        yield* attempt(() =>
+          AsyncStorage.setItem(
+            this.proofKey,
+            JSON.stringify({
+              requestId,
+              verifier,
+              provider: params.provider,
+              callback: callback.href.split("?")[0],
+              expiresAt: Date.now() + 10 * 60 * 1000,
+            }),
+          ),
+        );
+        if (params.linkAccessToken) {
+          authorize.searchParams.set("skip_http_redirect", "true");
+          const { response, result } = yield* this.request(authorize, {
+            headers: {
+              "x-memex-key": this.deps.publishableKey,
+              authorization: "Bearer " + params.linkAccessToken,
+            },
+          });
+          if (!response.ok || typeof result.url !== "string") {
+            return yield* Effect.fail(
+              new Error(
+                "Could not link this provider to your current account.",
+              ),
+            );
+          }
+          return result.url;
+        }
+        return authorize.href;
       }),
     );
-    if (params.linkAccessToken) {
-      authorize.searchParams.set("skip_http_redirect", "true");
-      const response = await fetch(authorize.href, {
-        headers: {
-          "x-memex-key": this.deps.publishableKey,
-          authorization: "Bearer " + params.linkAccessToken,
-        },
-        redirect: "error",
-      });
-      const result = await response.json();
-      if (!response.ok || typeof result.url !== "string") {
-        throw new Error(
-          "Could not link this provider to your current account.",
-        );
-      }
-      return result.url;
-    }
-    return authorize.href;
   }
 
   /**
@@ -147,72 +177,108 @@ export class NativeOAuthService implements NativeOAuthServiceInterface {
    * or with tokens, must name the pending request this app stored (and not
    * expired), so a callback someone else crafted cannot sign the app in.
    */
-  async completeFromCallbackUrl(
-    callbackUrl: string,
-  ): Promise<AuthSessionPayload> {
-    const callback = new URL(callbackUrl);
-    const raw = await AsyncStorage.getItem(this.proofKey);
-    const proof = raw && JSON.parse(raw);
-    if (
-      !proof ||
-      proof.expiresAt <= Date.now() ||
-      proof.requestId !== callback.searchParams.get("memex_native_oauth") ||
-      proof.provider !== callback.searchParams.get("memex_native_provider") ||
-      proof.callback !== callback.href.split("?")[0]
-    ) {
-      throw new Error("The sign-in request has expired. Please sign in again.");
-    }
-    const challenge = getOAuthTwoFactorChallenge(callback.hash);
-    if (challenge) throw new OAuthTwoFactorRequired(challenge);
-    const {
-      code,
-      accessToken,
-      refreshToken,
-      error: callbackError,
-    } = parseOAuthCallbackUrl(callbackUrl);
-    if (callbackError) throw new Error(callbackError);
-    await AsyncStorage.removeItem(this.proofKey);
-    if (code) {
-      return this.exchange("pkce", {
-        auth_code: code,
-        code_verifier: proof.verifier,
-      });
-    }
-    if (!accessToken || !refreshToken) {
-      throw new Error("Missing OAuth callback parameters");
-    }
-    const session = await this.exchange("refresh_token", {
-      refresh_token: refreshToken,
-    });
-    const fragment = new URLSearchParams(callback.hash.slice(1));
-    return {
-      ...session,
-      providerToken: fragment.get("provider_token") ?? session.providerToken,
-      providerRefreshToken:
-        fragment.get("provider_refresh_token") ?? session.providerRefreshToken,
-    };
+  completeFromCallbackUrl(callbackUrl: string): Promise<AuthSessionPayload> {
+    return runBoundaryEffect(
+      Effect.gen({ self: this }, function* () {
+        const callback = new URL(callbackUrl);
+        const raw = yield* attempt(() => AsyncStorage.getItem(this.proofKey));
+        const proof =
+          raw &&
+          (yield* Effect.try({
+            try: () => JSON.parse(raw),
+            catch: (error) => error,
+          }));
+        if (
+          !proof ||
+          proof.expiresAt <= Date.now() ||
+          proof.requestId !== callback.searchParams.get("memex_native_oauth") ||
+          proof.provider !==
+            callback.searchParams.get("memex_native_provider") ||
+          proof.callback !== callback.href.split("?")[0]
+        ) {
+          return yield* Effect.fail(
+            new Error("The sign-in request has expired. Please sign in again."),
+          );
+        }
+        const challenge = getOAuthTwoFactorChallenge(callback.hash);
+        if (challenge) {
+          return yield* Effect.fail(new OAuthTwoFactorRequired(challenge));
+        }
+        const {
+          code,
+          accessToken,
+          refreshToken,
+          error: callbackError,
+        } = parseOAuthCallbackUrl(callbackUrl);
+        if (callbackError) {
+          return yield* Effect.fail(new Error(callbackError));
+        }
+        yield* attempt(() => AsyncStorage.removeItem(this.proofKey));
+        if (code) {
+          return yield* this.exchange("pkce", {
+            auth_code: code,
+            code_verifier: proof.verifier,
+          });
+        }
+        if (!accessToken || !refreshToken) {
+          return yield* Effect.fail(
+            new Error("Missing OAuth callback parameters"),
+          );
+        }
+        const session = yield* this.exchange("refresh_token", {
+          refresh_token: refreshToken,
+        });
+        const fragment = new URLSearchParams(callback.hash.slice(1));
+        return {
+          ...session,
+          providerToken:
+            fragment.get("provider_token") ?? session.providerToken,
+          providerRefreshToken:
+            fragment.get("provider_refresh_token") ??
+            session.providerRefreshToken,
+        };
+      }),
+    );
   }
 
   private get proofKey(): string {
     return "memex-native-oauth:" + new URL(this.deps.apiUrl).origin;
   }
 
-  private async exchange(
+  private exchange(
     grant: "pkce" | "id_token" | "refresh_token",
     credentials: Record<string, string>,
-  ): Promise<AuthSessionPayload> {
-    const response = await this.requestToken(grant, credentials);
-    return this.readSession(response, await response.json());
+  ): Effect.Effect<AuthSessionPayload, unknown> {
+    return this.requestToken(grant, credentials).pipe(
+      Effect.flatMap(({ response, result }) =>
+        Effect.try({
+          try: () => this.readSession(response, result),
+          catch: (error) => error,
+        }),
+      ),
+    );
+  }
+
+  private request(url: URL, init: RequestInit) {
+    return withRequestLimit({
+      ...REQUEST_LIMIT,
+      request: (signal) =>
+        Effect.gen(function* () {
+          const response = yield* attempt(() =>
+            fetch(url.href, { ...init, redirect: "error", signal }),
+          );
+          return { response, result: yield* attempt(() => response.json()) };
+        }),
+    });
   }
 
   private requestToken(
     grant: "pkce" | "id_token" | "refresh_token",
     credentials: Record<string, string>,
-    signal?: AbortSignal,
-  ): Promise<Response> {
+  ) {
     const url = new URL("/api/v1/auth/token", this.deps.apiUrl);
     url.searchParams.set("grant_type", grant);
-    return fetch(url.href, {
+    return this.request(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -220,8 +286,6 @@ export class NativeOAuthService implements NativeOAuthServiceInterface {
         authorization: "Bearer " + this.deps.publishableKey,
       },
       body: JSON.stringify(credentials),
-      redirect: "error",
-      signal,
     });
   }
 
@@ -253,18 +317,8 @@ export class NativeOAuthService implements NativeOAuthServiceInterface {
     session: AuthSessionPayload,
   ): Effect.Effect<AuthSessionPayload, unknown> {
     return Effect.gen({ self: this }, function* () {
-      const response = yield* Effect.tryPromise({
-        try: (signal) =>
-          this.requestToken(
-            "refresh_token",
-            { refresh_token: session.refreshToken },
-            signal,
-          ),
-        catch: (error) => error,
-      });
-      const result = yield* Effect.tryPromise({
-        try: () => response.json(),
-        catch: (error) => error,
+      const { response, result } = yield* this.requestToken("refresh_token", {
+        refresh_token: session.refreshToken,
       });
       if (response.status === 401 && result.code !== "mfa_required") {
         return yield* Effect.fail(new AuthSessionRejected());
@@ -278,11 +332,22 @@ export class NativeOAuthService implements NativeOAuthServiceInterface {
 
   private async getGoogleSignin(): Promise<GoogleSigninApi> {
     if (!this.googleSigninPromise) {
-      this.googleSigninPromise = this.deps.loadGoogleSignin
-        ? this.deps.loadGoogleSignin()
-        : import("@react-native-google-signin/google-signin").then(
-            (module) => module.GoogleSignin,
-          );
+      this.googleSigninPromise = runBoundaryEffect(
+        attempt(() =>
+          this.deps.loadGoogleSignin
+            ? this.deps.loadGoogleSignin()
+            : import("@react-native-google-signin/google-signin").then(
+                (module) => module.GoogleSignin,
+              ),
+        ).pipe(
+          // The next sign-in loads it again.
+          Effect.onError(() =>
+            Effect.sync(() => {
+              this.googleSigninPromise = null;
+            }),
+          ),
+        ),
+      );
     }
     return this.googleSigninPromise;
   }

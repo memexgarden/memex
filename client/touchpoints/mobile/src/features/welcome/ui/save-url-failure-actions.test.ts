@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { attempt } from "~/features/core/utils/with-request-limit";
 import type {
   WebViewNavigationEvent,
   WebViewOpenWindowEvent,
@@ -83,10 +85,14 @@ describe("save-url-failure-actions stale top-up revalidation", () => {
     await t.flush();
     const cloudSave = vi
       .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-      .mockRejectedValueOnce(
-        Object.assign(new Error("No credits"), { errorCode: NO_CREDITS_CODE }),
+      .mockReturnValueOnce(
+        Effect.fail(
+          Object.assign(new Error("No credits"), {
+            errorCode: NO_CREDITS_CODE,
+          }),
+        ),
       )
-      .mockImplementation(() => new Promise<never>(() => undefined));
+      .mockReturnValue(Effect.never);
     const enqueue = vi.spyOn(t.app.background.linkSaveQueue, "enqueue");
     await signIn(t, userId);
     openChildPage(t, ARTICLE_URL);
@@ -177,7 +183,9 @@ describe("save-url-failure-actions stale top-up revalidation", () => {
     t.viewModel().handleSaveFeedbackTopUpCredits();
     await settle(t);
 
-    cloudSave.mockRejectedValueOnce(new Error("Unrelated save failed"));
+    cloudSave.mockReturnValueOnce(
+      Effect.fail(new Error("Unrelated save failed")),
+    );
     sendSidebarSave(t, "fail-2", OTHER_URL);
     await settle(t);
     expect(t.logic.state.saveUrlRequestFailureState).toEqual(
@@ -274,7 +282,7 @@ describe("save-url-failure-actions stale top-up revalidation", () => {
       ok: true;
       processingRequestId: string;
     }>();
-    cloudSave.mockImplementationOnce(() => acceptedSave.promise);
+    cloudSave.mockImplementationOnce(() => attempt(() => acceptedSave.promise));
 
     t.viewModel().handleSaveFeedbackTopUpCredits();
     await settle(t);

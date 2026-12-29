@@ -1,3 +1,4 @@
+import { attempt } from "~/features/core/utils/with-request-limit";
 import type {
   WebViewNavigationEvent,
   WebViewRenderProcessGoneEvent,
@@ -96,7 +97,7 @@ const holdCloudSave = (t: Test) => {
   }>();
   const save = vi
     .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-    .mockReturnValue(receipt.promise);
+    .mockReturnValue(attempt(() => receipt.promise));
   return {
     save,
     finish: () =>

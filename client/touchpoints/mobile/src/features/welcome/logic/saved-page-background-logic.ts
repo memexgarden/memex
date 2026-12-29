@@ -131,7 +131,7 @@ export class SavedPageBackgroundLogic extends Logic<
       annotation: AnnotationEntity | null;
     },
   ): Promise<AnnotationEntity> {
-    const result = await this.deps.welcomeCloud.savePageAnnotation(context, {
+    const work = this.deps.welcomeCloud.savePageAnnotation(context, {
       data: {
         ...params.annotation,
         id: params.annotationId,
@@ -147,6 +147,8 @@ export class SavedPageBackgroundLogic extends Logic<
       },
       relatedContentIds: [params.contentId],
     });
+    // An accepted note is sent to its end, also when its page closes.
+    const result = await runBoundaryEffect(work);
     if (!("entity" in result) || result.entity.type !== "annotation") {
       throw new Error("The note could not be saved.");
     }

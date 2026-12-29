@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { Effect } from "effect";
 import { App } from "@supabase/lite";
 import { createClient } from "@supabase/supabase-js";
 import {
@@ -15,6 +16,8 @@ import {
   type MobileSavedPageActionName,
 } from "@app/common/features/mobile-saved-page/types";
 import { setupMobileAppTest } from "~/features/core/tests/setup";
+import { stalledFetch } from "~/features/core/tests/stalled-fetch";
+import { WelcomeCloudService } from "../../../services/welcome-cloud-service";
 import type { SavedPageContext } from "../../../logic/types";
 import { webViewMessage } from "../../test-welcome-screen-setup";
 import { SavedPageHostLogic } from "./saved-page-host-logic";
@@ -340,7 +343,7 @@ it.each(["replace", "cleanup"])(
     const failure = new Error("save failed");
     const note = vi
       .spyOn(t.services.welcomeCloud, "savePageAnnotation")
-      .mockRejectedValue(failure);
+      .mockReturnValue(Effect.fail(failure));
     const { tagId, contentId } = t;
     const addedTagId = await t.addTag();
     expect(await t.tagIds()).toEqual([tagId]);
@@ -369,6 +372,35 @@ it.each(["replace", "cleanup"])(
     expect(t.replies()).toEqual([]);
   },
 );
+
+it("tells the page that a note timed out before the page stops waiting", async () => {
+  const t = await setupTest();
+  const cloud = new WelcomeCloudService({ fetch: stalledFetch });
+  const note = vi
+    .spyOn(t.services.welcomeCloud, "savePageAnnotation")
+    .mockImplementation((...args) => cloud.savePageAnnotation(...args));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  t.context.resolve(t.original);
+  t.send("savePageNote", {
+    contentId: t.contentId,
+    annotationId: crypto.randomUUID(),
+    note: "note",
+    annotation: null,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(note).toHaveBeenCalled();
+  expect(t.replies()).toEqual([]);
+
+  // The page waits 20 seconds for an answer to a note.
+  await vi.advanceTimersByTimeAsync(19_000);
+
+  expect(t.replies()).toEqual([
+    expect.stringContaining(
+      "Saving this note timed out. Try again when you have a connection.",
+    ),
+  ]);
+});
 
 it("answers a current context failure on the requesting page", async () => {
   const t = await setupTest();

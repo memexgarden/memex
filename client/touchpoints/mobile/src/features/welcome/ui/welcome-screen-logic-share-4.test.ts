@@ -1,3 +1,5 @@
+import { attempt } from "~/features/core/utils/with-request-limit";
+import type { WelcomeCloudImageResult } from "../services/types";
 import { Effect } from "effect";
 import type { AuthSessionPayload } from "@app/common/features/auth/services/types";
 import type { WelcomeScreenLogicProps } from "./welcome-screen-state";
@@ -97,7 +99,7 @@ async function setup(
   );
   const sendLink = vi
     .spyOn(services.welcomeCloud, "saveContentEntity")
-    .mockReturnValue(new Promise(() => undefined));
+    .mockReturnValue(Effect.never);
   const user = options.user === undefined ? "u1" : options.user;
   if (user !== false) {
     t.app.globalLogic.plugins.auth.setNativeAuthSession(
@@ -143,17 +145,14 @@ const cloudImage = {
   mimeType: "image/png",
   fileName: "pic.png",
 };
-type ImageUpload = ReturnType<
-  Test["app"]["services"]["welcomeCloud"]["saveSharedImageUrl"]
->;
 
 /** A key share of an image URL whose upload ends when the test resolves it. */
 async function sharedImage(options: { user?: string | null } = {}) {
   const t = await setup({ inputs: { searchParams: KEY }, user: options.user });
-  const upload = deferred<Awaited<ImageUpload>>();
+  const upload = deferred<WelcomeCloudImageResult | null>();
   const save = vi
     .spyOn(t.app.services.welcomeCloud, "saveSharedImageUrl")
-    .mockReturnValue(upload.promise);
+    .mockReturnValue(attempt(() => upload.promise));
   await t.receive(urlShare(IMAGE_URL));
   const [item] = t.logic.state.forwardedShareItems;
   const placeholderId = item?.kind === "image-placeholder" ? item.id : "";
@@ -244,7 +243,7 @@ describe("WelcomeScreenLogic shared image URLs", () => {
       .mockReturnValue(Effect.succeed(refreshed));
     const save = vi
       .spyOn(t.app.services.welcomeCloud, "saveSharedImageUrl")
-      .mockResolvedValue(cloudImage);
+      .mockReturnValue(Effect.succeed(cloudImage));
     await t.receive(urlShare(IMAGE_URL));
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0][0].authSession).toEqual(refreshed);

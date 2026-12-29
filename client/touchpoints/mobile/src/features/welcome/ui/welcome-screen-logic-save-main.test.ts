@@ -1,3 +1,7 @@
+import { Effect } from "effect";
+import { stalledFetch } from "~/features/core/tests/stalled-fetch";
+import { attempt } from "~/features/core/utils/with-request-limit";
+import { WelcomeCloudService } from "../services/welcome-cloud-service";
 import type {
   WebViewNavigationEvent,
   WebViewOpenWindowEvent,
@@ -17,6 +21,7 @@ const API_ORIGIN = "http://127.0.0.1:54321";
 const ARTICLE_URL = "https://example.com/article";
 const TIMEOUT_MESSAGE = "Saving this shared URL timed out.";
 const SEND_TIMEOUT_MS = 20_000;
+const REQUEST_LIMIT_MS = 30_000;
 const NO_CREDITS_CODE = "SAVE_CONTENT_INSUFFICIENT_CREDITS";
 
 const base64Url = (value: object) =>
@@ -65,7 +70,7 @@ const receipt = { ok: true as const, processingRequestId: "proc-1" };
 const mockCloudSave = (t: Setup) =>
   vi
     .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-    .mockImplementation(() => new Promise<never>(() => undefined));
+    .mockReturnValue(Effect.never);
 
 const openChildPage = (t: Setup) =>
   t.viewModel().handleOpenWindow({
@@ -106,11 +111,13 @@ describe("WelcomeScreenLogic save requests", () => {
       let answer: (value: typeof receipt) => void = () => undefined;
       const cloudSave = vi
         .spyOn(t.app.services.welcomeCloud, "saveContentEntity")
-        .mockImplementation(
-          () =>
-            new Promise<typeof receipt>((resolve) => {
-              answer = resolve;
-            }),
+        .mockImplementation(() =>
+          attempt(
+            () =>
+              new Promise<typeof receipt>((resolve) => {
+                answer = resolve;
+              }),
+          ),
         );
       await signIn(t);
       openChildPage(t);
@@ -146,6 +153,35 @@ describe("WelcomeScreenLogic save requests", () => {
       await settle(t);
       expect(t.scriptsFor("sidebar")).toHaveLength(1);
       expect(t.logic.state).toEqual(stateBeforeTimeout);
+    });
+
+    it("tells the sidebar when the server never answers", async () => {
+      t = await setup();
+      let requestSignal: AbortSignal | null | undefined;
+      const cloud = new WelcomeCloudService({
+        fetch: (url, init) => {
+          requestSignal = init?.signal;
+          return stalledFetch(url, init);
+        },
+      });
+      vi.spyOn(
+        t.app.services.welcomeCloud,
+        "saveContentEntity",
+      ).mockImplementation((params) => cloud.saveContentEntity(params));
+      await signIn(t);
+      openChildPage(t);
+      sendSidebarSave(t, "req-stalled");
+
+      // The sidebar gets its message first. The request itself ends at its own
+      // limit, and adds no second message.
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS - 1);
+      expect(requestSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requestSignal?.aborted).toBe(true);
+
+      expect(t.scriptsFor("sidebar")).toEqual([
+        expect.stringContaining(TIMEOUT_MESSAGE),
+      ]);
     });
 
     it("sending the same request id again restarts its timeout", async () => {
@@ -187,10 +223,12 @@ describe("WelcomeScreenLogic save requests", () => {
       vi.spyOn(
         t.app.services.welcomeCloud,
         "saveContentEntity",
-      ).mockRejectedValue(
-        Object.assign(new Error("Out of credits"), {
-          errorCode: NO_CREDITS_CODE,
-        }),
+      ).mockReturnValue(
+        Effect.fail(
+          Object.assign(new Error("Out of credits"), {
+            errorCode: NO_CREDITS_CODE,
+          }),
+        ),
       );
       await signIn(t);
       openChildPage(t);

@@ -229,6 +229,7 @@ export const SaveNotification: FC<SaveNotificationProps> = ({
   onCloseTagPicker,
   onInteractionChange,
   tagShortcut,
+  topInset,
 }) => {
   const context = useUIContext();
   const { TagPicker } = context.uiCapabilities.inPageUi;
@@ -281,6 +282,7 @@ export const SaveNotification: FC<SaveNotificationProps> = ({
           style={
             {
               "--save-notification-z-index": OVERLAY_Z_INDEX,
+              top: topInset,
             } as CSSProperties
           }
         >

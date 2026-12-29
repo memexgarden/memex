@@ -10,22 +10,21 @@ import type {
 type GlobalLogic = OptionsContextType["globalLogic"];
 
 /** Opens the notes on a highlight's note, as the dashboard's "view note". */
-export function buildSelectorNotesEvent(
-  highlightAnchoring: Pick<
-    GlobalLogic["plugins"]["highlightAnchoring"],
-    "findAnnotationsBySelectorId"
-  >,
+export function openSelectorNotes(
+  { globalLogic, events }: Pick<OptionsContextType, "globalLogic" | "events">,
   selectorId: string,
-): ExtUIEvent {
+): void {
   const annotation =
-    highlightAnchoring.findAnnotationsBySelectorId(selectorId)[0];
-  return {
+    globalLogic.plugins.highlightAnchoring.findAnnotationsBySelectorId(
+      selectorId,
+    )[0];
+  events.emitDetached({
     type: "sidebarOpen",
     route: "notes",
     mode: "sidebar",
     forceOpen: true,
     ...(annotation ? { notesContentEntityId: annotation.id } : {}),
-  };
+  });
 }
 
 /** Opens Ask AI, about the page when its scope resolved. */

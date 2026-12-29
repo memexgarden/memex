@@ -155,7 +155,7 @@ describe("the rows that a save writes", () => {
     });
 
     await expect(save(backend, { data: pageFromBrowser })).rejects.toThrow(
-      "Could not establish ownership of the personal page",
+      "This item cannot be saved to your account.",
     );
     expect(await content.readContent()).toMatchObject([{ user_id: owner }]);
     expect(await content.readLibrary()).toEqual([]);

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { attempt } from "../../core/utils/attempt";
 import { belongsToAnotherAccount } from "./belongs-to-another-account";
-import { ContentEntityNotSavableError } from "./content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import { hasCallerChosenId } from "./has-caller-chosen-id";
 import { isDeterministicSharedSegmentSelector } from "./is-deterministic-shared-segment-selector";
 import {

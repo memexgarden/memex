@@ -5,6 +5,8 @@ export interface VideoSummaryGlobalReader {
   getUserId(): string | undefined;
   getHighlightColor(): number | undefined;
   cacheEntities(entities: ContentEntity[]): void;
+  /** On the phone the sidebar is another view, which looks up the post. */
+  isPageHelper?: boolean;
 }
 
 export interface TwitterVideoSummaryAssetServiceInterface {

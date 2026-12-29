@@ -1,9 +1,7 @@
 import { Effect } from "effect";
 import { attempt, attemptWrite } from "../../core/utils/attempt";
 import { toCommonJson } from "../../core/utils/to-common-json";
-import { assertContentIdCanBeSaved } from "./assert-content-id-can-be-saved";
-import { ContentEntityIdTakenError } from "./content-entity-id-taken-error";
-import { ContentEntityNotSavableError } from "./content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import { getMissingWebMetadataRefresh } from "./get-missing-web-metadata-refresh";
 import type { SavedPage } from "./find-reusable-saved-page";
 import type { InitializedPdfSave } from "./initialize-pdf-save";
@@ -167,28 +165,12 @@ export function persistSaveContentEntity(params: {
         }),
       );
     } else {
-      const save = attemptWrite(() =>
+      const saveResult = yield* attemptWrite(() =>
         storage.pageInteractions.saveContentEntity({
           data: stripNullBytes(entityData as ContentEntity),
           userId: userId ?? undefined,
         }),
-      );
-      const saveResult = yield* save.pipe(
-        // Another save can take the ID at the same time. After one of the same
-        // account, save again: that updates the stored content.
-        Effect.catch((error) =>
-          assertContentIdCanBeSaved({
-            data: entityData,
-            userId: authUserId,
-            storage,
-          }).pipe(
-            Effect.andThen(
-              error instanceof ContentEntityIdTakenError
-                ? save
-                : Effect.fail(error),
-            ),
-          ),
-        ),
+      ).pipe(
         Effect.mapError((error) =>
           error instanceof ContentEntityNotSavableError
             ? error

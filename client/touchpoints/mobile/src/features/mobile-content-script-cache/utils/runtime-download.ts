@@ -1,8 +1,16 @@
+import { Effect } from "effect";
 import {
   calculateSha256Base64Async,
   calculateSha256HexAsync,
 } from "~/features/core/utils/sha256";
-import type { MobileContentScriptServiceInterface } from "../services/types";
+import {
+  attempt,
+  withRequestLimit,
+} from "~/features/core/utils/with-request-limit";
+import type {
+  MobileContentScriptFetchResponse,
+  MobileContentScriptServiceInterface,
+} from "../services/types";
 import type {
   MobileContentScriptManifest,
   MobileContentScriptStageManifest,
@@ -11,6 +19,37 @@ import {
   parseManifest,
   validateManifestCompatibility,
 } from "./runtime-manifest";
+
+const MANIFEST_TIMEOUT_MS = 30_000;
+/** A slow connection needs more time for a script of some megabytes. */
+const SCRIPT_TIMEOUT_MS = 120_000;
+
+function download<A>(params: {
+  service: MobileContentScriptServiceInterface;
+  url: string;
+  cache?: "no-store";
+  name: string;
+  timeoutMs: number;
+  read: (response: MobileContentScriptFetchResponse) => Promise<A>;
+}): Effect.Effect<A, unknown> {
+  const { service, url, cache, name, timeoutMs, read } = params;
+  return withRequestLimit({
+    timeoutMs,
+    timeoutMessage: `${name} fetch timed out`,
+    request: (signal) =>
+      Effect.gen(function* () {
+        const response = yield* attempt(() =>
+          service.fetch(url, { ...(cache ? { cache } : {}), signal }),
+        );
+        if (!response.ok) {
+          return yield* Effect.fail(
+            new Error(`${name} fetch failed: ${response.status}`),
+          );
+        }
+        return yield* attempt(() => read(response));
+      }),
+  });
+}
 
 async function sourceMatchesSha256(
   source: string,
@@ -30,79 +69,87 @@ async function sourceMatchesSha256(
   return (await calculateSha256Base64Async(source)) === expected;
 }
 
-async function assertSourceMatchesManifestHash(params: {
-  sha256: string | undefined;
-  source: string;
-}): Promise<void> {
-  if (!(await sourceMatchesSha256(params.source, params.sha256))) {
-    throw new Error("Mobile sidebar script hash did not match manifest");
-  }
-}
-
 /** Fetches the manifest and checks that this app can run its bundle. */
-export async function fetchCompatibleManifest(params: {
+export function fetchCompatibleManifest(params: {
   service: MobileContentScriptServiceInterface;
   manifestUrl: string;
   appVersion: string;
   isProduction: boolean;
-}): Promise<MobileContentScriptManifest> {
-  const manifestResponse = await params.service.fetch(params.manifestUrl, {
+}): Effect.Effect<MobileContentScriptManifest, unknown> {
+  return download({
+    service: params.service,
+    url: params.manifestUrl,
     cache: "no-store",
-  });
-  if (!manifestResponse.ok) {
-    throw new Error(
-      `Mobile sidebar manifest fetch failed: ${manifestResponse.status}`,
-    );
-  }
-  const manifest = parseManifest(await manifestResponse.json());
-  if (!manifest) {
-    throw new Error("Mobile sidebar manifest is invalid");
-  }
-  validateManifestCompatibility({
-    manifest,
-    manifestUrl: params.manifestUrl,
-    appVersion: params.appVersion,
-    isProduction: params.isProduction,
-  });
-  return manifest;
+    name: "Mobile sidebar manifest",
+    timeoutMs: MANIFEST_TIMEOUT_MS,
+    read: (response) => response.json(),
+  }).pipe(
+    Effect.flatMap((json) =>
+      Effect.try({
+        try: () => {
+          const manifest = parseManifest(json);
+          if (!manifest) {
+            throw new Error("Mobile sidebar manifest is invalid");
+          }
+          validateManifestCompatibility({
+            manifest,
+            manifestUrl: params.manifestUrl,
+            appVersion: params.appVersion,
+            isProduction: params.isProduction,
+          });
+          return manifest;
+        },
+        catch: (error) => error,
+      }),
+    ),
+  );
 }
 
 /** Fetches one script and checks it against its manifest hash. */
-export async function fetchScript(params: {
+export function fetchScript(params: {
   service: MobileContentScriptServiceInterface;
   stage: MobileContentScriptStageManifest;
-}): Promise<string> {
-  const { stage } = params;
-  const scriptResponse = await params.service.fetch(stage.scriptUrl);
-  if (!scriptResponse.ok) {
-    throw new Error(
-      `Mobile sidebar script fetch failed: ${scriptResponse.status}`,
-    );
-  }
-  const source = await scriptResponse.text();
-  if (!source.trim()) {
-    throw new Error("Mobile sidebar script was empty");
-  }
-  await assertSourceMatchesManifestHash({ sha256: stage.sha256, source });
-  return source;
+}): Effect.Effect<string, unknown> {
+  const { service, stage } = params;
+  return Effect.gen(function* () {
+    const source = yield* download({
+      service,
+      url: stage.scriptUrl,
+      name: "Mobile sidebar script",
+      timeoutMs: SCRIPT_TIMEOUT_MS,
+      read: (response) => response.text(),
+    });
+    if (!source.trim()) {
+      return yield* Effect.fail(new Error("Mobile sidebar script was empty"));
+    }
+    if (!(yield* attempt(() => sourceMatchesSha256(source, stage.sha256)))) {
+      return yield* Effect.fail(
+        new Error("Mobile sidebar script hash did not match manifest"),
+      );
+    }
+    return source;
+  });
 }
 
 /** Fetches the development script, which has no manifest and no hash. */
-export async function fetchDirectScript(params: {
+export function fetchDirectScript(params: {
   service: MobileContentScriptServiceInterface;
   scriptUrl: string;
-}): Promise<string> {
-  const scriptResponse = await params.service.fetch(params.scriptUrl, {
-    cache: "no-store",
+}): Effect.Effect<string, unknown> {
+  return Effect.gen(function* () {
+    const source = yield* download({
+      service: params.service,
+      url: params.scriptUrl,
+      cache: "no-store",
+      name: "Mobile sidebar direct script",
+      timeoutMs: SCRIPT_TIMEOUT_MS,
+      read: (response) => response.text(),
+    });
+    if (!source.trim()) {
+      return yield* Effect.fail(
+        new Error("Mobile sidebar direct script was empty"),
+      );
+    }
+    return source;
   });
-  if (!scriptResponse.ok) {
-    throw new Error(
-      `Mobile sidebar direct script fetch failed: ${scriptResponse.status}`,
-    );
-  }
-  const source = await scriptResponse.text();
-  if (!source.trim()) {
-    throw new Error("Mobile sidebar direct script was empty");
-  }
-  return source;
 }

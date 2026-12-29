@@ -35,11 +35,13 @@ async function start({
   attachOnStart = true,
   userId = "reader",
   color,
+  isPageHelper,
   ...options
 }: {
   attachOnStart?: boolean;
   userId?: string | null;
   color?: number;
+  isPageHelper?: boolean;
 } & Parameters<typeof createTestDeps>[0] = {}) {
   const cached: unknown[] = [];
   const { deps, events, ...recorded } = createTestDeps(options);
@@ -48,6 +50,7 @@ async function start({
       getUserId: () => userId ?? undefined,
       getHighlightColor: () => color,
       cacheEntities: (entities) => cached.push(...entities),
+      isPageHelper,
     });
   const { logic } = await setupLogicTest({}, () => {
     const created = new XVideoSummaryContentScriptLogic(deps);
@@ -598,4 +601,31 @@ it("discards an early logo failure when the session stops", async () => {
   logic.onErrorListenerReady(listening);
   await settle();
   expect(emitted).toEqual([]);
+});
+
+it("leaves the lookup of the post to the sidebar on the phone", async () => {
+  const { events, emitted, cached } = await start({
+    isPageHelper: true,
+    findPage: () => Promise.reject(new Error("The page has no scope")),
+  });
+  post(11);
+  await settle();
+
+  events.emit(request("ask"));
+  events.emit(request("timestamp", { startTime: 61.7 }));
+  await settle();
+
+  const url = "https://x.com/writer/status/11";
+  expect(emitted.filter(({ type }) => type !== "videoActionRequested")).toEqual(
+    [
+      { type: "sidebarOpen", tab: "summarize", postReference: { url } },
+      {
+        type: "sidebarOpen",
+        tab: "notes",
+        selectorReferenceRouting: "new-note",
+        postReference: { url, startTime: 61.7 },
+      },
+    ],
+  );
+  expect(cached).toEqual([]);
 });

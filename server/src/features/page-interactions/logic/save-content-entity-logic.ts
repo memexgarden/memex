@@ -63,7 +63,7 @@ import type {
   SaveContentEntityOptions,
 } from "./types";
 import { SaveInsufficientCreditsError } from "@app/common/features/entitlements/types";
-import { ContentEntityNotSavableError } from "../utils/content-entity-not-savable-error";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 
 export function saveContentEntity(
   payload: SaveContentUrlInput,

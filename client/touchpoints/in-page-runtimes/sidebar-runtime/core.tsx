@@ -51,6 +51,7 @@ import type { MobileCoreChromeStateSource } from "./mobile-in-page-ui-logic";
 import {
   getErrorMessage,
   isMobileYoutubeCleanupUrl,
+  mobileBarsContainerCss,
   mobileMountCss,
   postErrorReport,
   postMobileBridgeMessage,
@@ -196,7 +197,7 @@ async function mountSidebarRuntimeCore(params: {
     hostElementId: CORE_HOST_ELEMENT_ID,
     containerElementId: CORE_CONTAINER_ELEMENT_ID,
     hostElementCss: mobileMountCss,
-    containerElementCss: mobileMountCss,
+    containerElementCss: mobileBarsContainerCss,
   });
   cleanups.push(mount.remove);
   const applyTheme = () =>

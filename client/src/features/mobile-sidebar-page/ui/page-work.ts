@@ -3,7 +3,7 @@ import { LatestRequest } from "@app/common/features/cancellation/utils/latest-re
 import { runCacheRead } from "@/features/core/utils/cache-read";
 
 type PageWorkKind =
-  "resolve" | "savedState" | "savedNotes" | "helperState" | "content";
+  "resolve" | "savedState" | "savedNotes" | "helperState" | "content" | "post";
 
 /** The work for one page scope: the newest of each kind, until the page leaves. */
 export class PageWork {

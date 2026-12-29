@@ -27,10 +27,11 @@ async function setup() {
   return {
     ...app,
     librarySaves,
-    attach: () =>
+    attach: (name?: string) =>
       modules.pageInteractions.addTagRelationship({
         contentEntityId: contentId,
         tagId,
+        name,
         startSaveIfMissing: true,
       }),
     storeTag: () =>
@@ -54,6 +55,28 @@ async function setup() {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+it("keeps the name of a stored tag that cannot be looked up", async () => {
+  const app = await setup();
+  await app.storeTag();
+  const lookup = app.holdNext("user_tags");
+  const outcome = app
+    .attach("Cakes")
+    .then(() => "attached")
+    .catch((error: unknown) => error);
+  await lookup.reached;
+  lookup.fail(new Error("The connection closed"));
+
+  expect(await outcome).toMatchObject({
+    message: expect.stringContaining("The connection closed"),
+  });
+  const { rows } = await app.sql.query(
+    "select name from public.user_tags where id = $1",
+    [app.tagId],
+  );
+  expect(rows).toEqual([{ name: "Baking" }]);
+  expect(app.tagWrites()).toBe(0);
+}, 30_000);
 
 it("saves the library entry once when the database rejects the first tag write", async () => {
   const consoleCalls = installExpectedConsoleCallTracker([

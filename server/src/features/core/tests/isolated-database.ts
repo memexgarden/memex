@@ -19,7 +19,10 @@ const ORIGIN = "http://127.0.0.1:54321";
  * `objects` are clients for real Storage. `query` reads rows without the
  * Storage code that wrote them.
  */
-export async function openIsolatedDatabase() {
+export async function openIsolatedDatabase(options?: {
+  /** Refuses a longer address, as the servers before the database do. */
+  maxUrlLength?: number;
+}) {
   setExperimental("storage", true);
   const connection = await openTestDatabase(await createDatabaseTemplate());
   const secretKey = `sb_secret_${randomUUID().replaceAll("-", "")}`;
@@ -56,6 +59,9 @@ export async function openIsolatedDatabase() {
   const send: typeof fetch = (input, init) => {
     const request = new Request(input, init);
     requests.push(new URL(request.url).pathname);
+    if (request.url.length > (options?.maxUrlLength ?? Infinity)) {
+      return Promise.resolve(new Response(null, { status: 414 }));
+    }
     return inOrder(async () => app.fetch(request));
   };
   const db = createClient<BackendDatabase>(ORIGIN, secretKey, {

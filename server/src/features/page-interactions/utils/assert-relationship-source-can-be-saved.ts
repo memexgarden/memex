@@ -2,8 +2,8 @@ import { Effect } from "effect";
 import { attempt } from "../../core/utils/attempt";
 import type { StoredContentEntityRow } from "../storage/types";
 import { belongsToAnotherAccount } from "./belongs-to-another-account";
-import { ContentEntityNotSavableError } from "./content-entity-not-savable-error";
 import { isDeterministicSharedSegmentSelector } from "./is-deterministic-shared-segment-selector";
+import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
 import {
   isUuidString,
   type ContentEntity,

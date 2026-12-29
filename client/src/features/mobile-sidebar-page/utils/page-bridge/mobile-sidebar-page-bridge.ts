@@ -120,9 +120,13 @@ export class MobileSidebarPageBridge
       ),
       transport.on(PAGE_HELPER_CONTENT_SCRIPT_MODULE, "event", (event) => {
         const receivedScope = scope.getScope();
+        const openPost = scope.readPagePost?.(event);
         this.enqueuePageMessage(
           Effect.try({
-            try: () => this.handlePageEvent(receivedScope, event),
+            try: () =>
+              openPost
+                ? openPost()
+                : this.handlePageEvent(receivedScope, event),
             catch: (error) => error,
           }),
         );

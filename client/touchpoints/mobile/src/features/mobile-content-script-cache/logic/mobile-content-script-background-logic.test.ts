@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   MANIFEST_URL,
   MemoryDisk,
@@ -55,6 +55,35 @@ describe("MobileContentScriptBackgroundLogic runtime refresh", () => {
     // The same version is not downloaded again.
     expect(server.requestsFor(runtime.urls.core)).toBe(1);
   });
+
+  it.each([
+    ["manifest", 30_000],
+    ["core script", 120_000],
+  ])(
+    "ends a refresh whose %s never arrives, so that a later one works",
+    async (part, limitMs) => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      const { cache, server, errors } = openCache();
+      const runtime = publishRuntime(server, "v1");
+      const url = part === "manifest" ? MANIFEST_URL : runtime.urls.core;
+      const release = server.hold(url);
+
+      let isDone = false;
+      const refresh = cache.refreshIfStale("app-load").then(() => {
+        isDone = true;
+      });
+      await vi.advanceTimersByTimeAsync(limitMs - 1);
+      expect(isDone).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await refresh;
+      expect(errors).toHaveLength(1);
+
+      release();
+      await cache.refreshIfStale("manual");
+      expect(await cache.getReadySource()).toBe(runtime.core);
+    },
+  );
 
   it("shares one refresh between callers that ask at the same time", async () => {
     const { cache, server } = openCache();
