@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { readDatabaseRow } from "../../core/storage/database-row-read";
+import { runBoundaryEffect } from "../../core/utils/boundary-effect";
 import type {
   ContentEntity,
   YoutubeContentEntity,
@@ -17,7 +20,7 @@ import {
   getContentEntitiesByRpc,
   filterContentIdsByTags,
 } from "./content-entity-query-storage";
-import { findContentEntityIdByExternalId } from "./external-id-lookup-storage";
+import { findContentEntityIdByExternalIdEffect } from "./external-id-lookup-storage";
 
 export async function getContentEntities(
   db: CommonDataClient,
@@ -262,43 +265,53 @@ export async function listContentEntitiesForChunkBackfill(
   };
 }
 
-export async function getContentEntityByExternalId(
+export function getContentEntityByExternalId(
+  ...args: Parameters<typeof getContentEntityByExternalIdEffect>
+): Promise<ContentEntity | null> {
+  return runBoundaryEffect(getContentEntityByExternalIdEffect(...args));
+}
+
+function getContentEntityByExternalIdEffect(
   db: CommonDataClient,
   externalId: string,
   userId: string,
-): Promise<ContentEntity | null> {
-  const entityId = await findContentEntityIdByExternalId(db, {
-    externalId,
-    userId,
-    excludeSelectors: true,
+): Effect.Effect<ContentEntity | null> {
+  return Effect.gen(function* () {
+    const entityId = yield* findContentEntityIdByExternalIdEffect(db, {
+      externalId,
+      userId,
+      excludeSelectors: true,
+    });
+    if (!entityId) {
+      return null;
+    }
+
+    const entity = yield* readDatabaseRow((signal) =>
+      db
+        .from("content_entities")
+        .select(
+          "id, type, external_id, user_id, metadata, lifecycle_status, created_at, updated_at",
+        )
+        .eq("id", entityId)
+        .abortSignal(signal)
+        .maybeSingle(),
+    );
+    if (!entity) {
+      return null;
+    }
+
+    const timestamps = mapTimestamps(entity);
+    return normalizeContentEntityForUi({
+      ...((entity.metadata as Record<string, unknown>) || {}),
+      status: entity.lifecycle_status ?? undefined,
+      id: entity.id,
+      type: entity.type,
+      external_id: entity.external_id,
+      user_id: entity.user_id,
+      created_at: timestamps.created_at,
+      updated_at: timestamps.updated_at,
+    } as unknown as ContentEntity);
   });
-  if (!entityId) {
-    return null;
-  }
-
-  const { data: entity, error } = await db
-    .from("content_entities")
-    .select(
-      "id, type, external_id, user_id, metadata, lifecycle_status, created_at, updated_at",
-    )
-    .eq("id", entityId)
-    .maybeSingle();
-
-  if (error || !entity) {
-    return null;
-  }
-
-  const timestamps = mapTimestamps(entity);
-  return normalizeContentEntityForUi({
-    ...((entity.metadata as Record<string, unknown>) || {}),
-    status: entity.lifecycle_status ?? undefined,
-    id: entity.id,
-    type: entity.type,
-    external_id: entity.external_id,
-    user_id: entity.user_id,
-    created_at: timestamps.created_at,
-    updated_at: timestamps.updated_at,
-  } as unknown as ContentEntity);
 }
 
 export async function getContentEntityByUserLibraryId(

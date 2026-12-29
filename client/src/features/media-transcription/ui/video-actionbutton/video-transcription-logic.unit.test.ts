@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { withExpectedConsoleCalls } from "@app/common/features/core/utils/expected-console";
 import { EventEmitter } from "@app/common/features/core/events/event-emitter";
 import type {
   CommonDatabase,
@@ -189,22 +188,17 @@ describe("VideoTranscriptionLogic", () => {
     const { answers, others, reports, request } = await setup();
     const message = "The database is offline.";
     answers.post = async () => Response.json({ message }, { status: 400 });
-    await withExpectedConsoleCalls({
-      expectations: [{ method: "error", messageIncludes: message }],
-      run: async () => {
-        request(testCase.action);
+    request(testCase.action);
 
-        await vi.waitFor(() =>
-          expect(reports).toEqual([
-            {
-              type: "captureError",
-              error: expect.objectContaining({ message }),
-              options: { context: testCase.context, errorClass: "red" },
-            },
-          ]),
-        );
-      },
-    });
+    await vi.waitFor(() =>
+      expect(reports).toEqual([
+        {
+          type: "captureError",
+          error: expect.objectContaining({ message }),
+          options: { context: testCase.context, errorClass: "red" },
+        },
+      ]),
+    );
     expect(others()).toEqual([
       expect.objectContaining({
         type: "showError",
@@ -223,13 +217,8 @@ describe("VideoTranscriptionLogic", () => {
         "isRuntimeContextInvalidated",
       ).mockReturnValue(true);
       answers.post = async () => Response.json({ message }, { status: 400 });
-      await withExpectedConsoleCalls({
-        expectations: [{ method: "error", messageIncludes: message }],
-        run: async () => {
-          request(action);
-          await vi.waitFor(() => expect(reports).toHaveLength(1));
-        },
-      });
+      request(action);
+      await vi.waitFor(() => expect(reports).toHaveLength(1));
       expect(others()).toEqual([
         expect.objectContaining({
           type: "showError",

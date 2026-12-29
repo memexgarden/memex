@@ -35,14 +35,14 @@ interface ContentEntityIdLookup {
   excludeSelectors?: boolean;
 }
 
-export function findContentEntityIdByExternalId(
+function findContentEntityIdByExternalId(
   db: CommonDataClient,
   params: ContentEntityIdLookup,
 ): Promise<string | undefined> {
   return runBoundaryEffect(findContentEntityIdByExternalIdEffect(db, params));
 }
 
-function findContentEntityIdByExternalIdEffect(
+export function findContentEntityIdByExternalIdEffect(
   db: CommonDataClient,
   params: ContentEntityIdLookup,
 ): Effect.Effect<string | undefined> {
@@ -347,16 +347,7 @@ export function findContentInUserLibraryByExternalIdEffect(
         includeFullText: options?.includeFullText,
       },
     );
-  }).pipe(
-    // An interruption is not a defect, so a stopped lookup never becomes
-    // "not saved".
-    Effect.catchDefect((error) =>
-      Effect.sync(() => {
-        console.error("findContentInUserLibraryByExternalId error:", error);
-        return undefined;
-      }),
-    ),
-  );
+  });
 }
 
 const LIBRARY_ROW_COLUMNS =

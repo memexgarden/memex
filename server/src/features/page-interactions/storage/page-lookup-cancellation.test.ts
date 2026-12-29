@@ -8,7 +8,6 @@ import {
   it,
   onTestFinished,
 } from "vitest";
-import { installExpectedConsoleCallTracker } from "@app/common/features/core/utils/expected-console";
 import type { CommonDatabase } from "@app/common/features/core/database/database-client-types";
 import { withMemexApiRequests } from "@app/common/features/core/utils/instance/api-client-fetch";
 import { PageInteractionsStorage } from "@app/common/features/page-interactions/storage/page-interactions-storage";
@@ -17,6 +16,7 @@ import {
   type TestBackend,
   type TestUser,
 } from "../../core/tests/api";
+import { failRequests } from "../../core/tests/failing-request";
 
 const PAGES = "content_entities";
 const LIBRARY = "user_content_entities";
@@ -46,12 +46,15 @@ beforeAll(async () => {
 afterAll(() => backend?.close());
 
 /** Real reads of the account. The answer of read `number` to `path` waits. */
-function openPages(held?: { path: string; number: number }) {
+function openPages(
+  held?: { path: string; number: number },
+  send: typeof fetch = fetch,
+) {
   const reads: string[] = [];
   const reached = Promise.withResolvers<AbortSignal | null | undefined>();
   const release = Promise.withResolvers<void>();
   onTestFinished(() => release.resolve());
-  const request = withMemexApiRequests(fetch, [backend.stack.baseUrl]);
+  const request = withMemexApiRequests(send, [backend.stack.baseUrl]);
   const storage = createClient<CommonDatabase>(
     backend.stack.baseUrl,
     backend.stack.publishableKey,
@@ -129,30 +132,45 @@ describe("saved page lookup by external ID", () => {
   it("stops during the alias lookup of an unknown page", () =>
     expectStop({ path: PAGES, number: 2 }, read("https://example.com/none")));
 
-  it("still logs a refused read and answers undefined", async () => {
-    const consoleCalls = installExpectedConsoleCallTracker([
-      {
-        messageIncludes: "findContentInUserLibraryByExternalId error:",
-        minCalls: 1,
-        maxCalls: 1,
-      },
-    ]);
-    onTestFinished(consoleCalls.restore);
-    const publicId = `https://example.com/${crypto.randomUUID()}`;
-    await backend.db.query(
-      "insert into public.content_entities (type, external_id, metadata) values ('web', $1, '{}')",
-      [publicId],
-    );
-    const { pages, reads } = openPages();
+  it.each([PAGES, LIBRARY, TAGS])(
+    "fails when %s cannot be read",
+    async (path) => {
+      const { pages } = openPages(
+        undefined,
+        failRequests(({ url }) => new URL(url).pathname.endsWith(`/${path}`)),
+      );
 
-    // The database accepts only a UUID as the user.
+      await expect(
+        pages.findContentInUserLibraryByExternalId(externalId, {
+          user_id: user.id,
+        }),
+      ).rejects.toMatchObject({ message: "The database is down" });
+    },
+  );
+});
+
+describe("stored content lookup by external ID", () => {
+  it("returns stored content, and null for unknown content", async () => {
+    const { pages } = openPages();
+
     await expect(
-      pages.findContentInUserLibraryByExternalId(publicId, {
-        user_id: user.email,
-      }),
-    ).resolves.toBeUndefined();
-    expect(reads).toEqual([PAGES, LIBRARY]);
-    consoleCalls.assertExpectedCalls();
+      pages.getContentEntityByExternalId(externalId, user.id),
+    ).resolves.toMatchObject({ id: pageId, external_id: externalId });
+    await expect(
+      pages.getContentEntityByExternalId("https://example.com/none", user.id),
+    ).resolves.toBeNull();
+  });
+
+  it("fails when the row of stored content cannot be read", async () => {
+    const { pages, reads } = openPages(
+      undefined,
+      failRequests(({ url }) => new URL(url).searchParams.has("id")),
+    );
+
+    await expect(
+      pages.getContentEntityByExternalId(externalId, user.id),
+    ).rejects.toMatchObject({ message: "The database is down" });
+    expect(reads).toEqual([PAGES, PAGES]);
   });
 });
 
