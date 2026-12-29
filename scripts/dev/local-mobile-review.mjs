@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* oxlint-disable no-console -- Local review progress and results go to the terminal. */
 // Local mobile review. pr:ship and pr:push run it before anything goes to
-// GitHub or to the agent review, and `ci:local:project` ends with it.
+// GitHub, and `ci:local:project` ends with it.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";

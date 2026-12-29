@@ -94,9 +94,10 @@ the local review requires both files to be updated: the agent writes them from
 ## Local mobile review
 
 `pr:ship` and `pr:push` first check SQL migrations against the latest
-`main` and the pull requests ahead in the queue. Then they run
-`scripts/dev/local-mobile-review.mjs`. Both checks must pass before the
-commands add the label, push, start Draft CI or start the agent review.
+`main` and the pull requests ahead in the queue. When the checks run in Draft
+CI, the agent review comes next, because the fix for a finding can make the
+slow phone tests run again. Then they run `scripts/dev/local-mobile-review.mjs`.
+All of these must pass before the commands add the label, push or start Draft CI.
 `pnpm run ci:local:project` reuses the phone review when its inputs match.
 
 On a draft with the label `remote-babysit`, each `git push` starts Draft CI. So

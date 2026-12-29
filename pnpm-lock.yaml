@@ -202,6 +202,7 @@ packageExtensionsChecksum: sha256-tdGDIn3Xwld739lXOJPWgn+RIW8w5rHyRV5wewX2I5A=
 
 patchedDependencies:
   '@base-ui/react@1.9.0': 74d24bb8f1ef3d639e7cd4a7cd8e69b97d0e8fb00f3336489e12cbc5f598f9b6
+  expo-share-intent@9.0.0: ec5d80717037053122aa56d56fe2dd9f009a44ba30d3dfca391617e9b68e15ec
   react-native-webview@14.0.1: de6761dfa76a5491a23e49f1262566a8831cab26736a336fdffc5d4e7d05ff27
 
 importers:
@@ -647,7 +648,7 @@ importers:
         version: 58.0.17(@typescript/typescript6@6.0.2)(expo@58.1.0(@babel/core@7.29.7(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(react-dom@19.3.0(react@19.3.0))(react-native-webview@14.0.1(patch_hash=de6761dfa76a5491a23e49f1262566a8831cab26736a336fdffc5d4e7d05ff27)(react-native@0.88.1(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@21.1.2(@typescript/typescript6@6.0.2)(supports-color@5.5.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@21.1.2(@typescript/typescript6@6.0.2)(supports-color@5.5.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2))(react@19.3.0)(supports-color@10.2.2))(react-native@0.88.1(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@21.1.2(@typescript/typescript6@6.0.2)(supports-color@5.5.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2))(react@19.3.0)(supports-color@10.2.2)
       expo-share-intent:
         specifier: 9.0.0
-        version: 9.0.0(3de9368ef5ca4fc365a6baddae6549c3)
+        version: 9.0.0(patch_hash=ec5d80717037053122aa56d56fe2dd9f009a44ba30d3dfca391617e9b68e15ec)(3de9368ef5ca4fc365a6baddae6549c3)
       expo-splash-screen:
         specifier: ~58.0.15
         version: 58.0.15(@typescript/typescript6@6.0.2)(expo@58.1.0(@babel/core@7.29.7(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(react-dom@19.3.0(react@19.3.0))(react-native-webview@14.0.1(patch_hash=de6761dfa76a5491a23e49f1262566a8831cab26736a336fdffc5d4e7d05ff27)(react-native@0.88.1(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@21.1.2(@typescript/typescript6@6.0.2)(supports-color@5.5.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@21.1.2(@typescript/typescript6@6.0.2)(supports-color@5.5.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2))(react@19.3.0)(supports-color@10.2.2))(supports-color@10.2.2)
@@ -16695,7 +16696,7 @@ snapshots:
 
   expo-server@58.1.0: {}
 
-  expo-share-intent@9.0.0(3de9368ef5ca4fc365a6baddae6549c3):
+  expo-share-intent@9.0.0(patch_hash=ec5d80717037053122aa56d56fe2dd9f009a44ba30d3dfca391617e9b68e15ec)(3de9368ef5ca4fc365a6baddae6549c3):
     dependencies:
       '@expo/config-plugins': 58.0.14(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       expo: 58.1.0(@babel/core@7.29.7(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(react-dom@19.3.0(react@19.3.0))(react-native-webview@14.0.1(patch_hash=de6761dfa76a5491a23e49f1262566a8831cab26736a336fdffc5d4e7d05ff27)(react-native@0.88.1(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@21.1.2(@typescript/typescript6@6.0.2)(supports-color@5.5.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@21.1.2(@typescript/typescript6@6.0.2)(supports-color@5.5.0))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2))(react@19.3.0)(supports-color@10.2.2)

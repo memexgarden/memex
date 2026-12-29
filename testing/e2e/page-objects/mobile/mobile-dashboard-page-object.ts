@@ -24,6 +24,11 @@ export class MobileDashboardPageObject {
     return this.#screen.getByRole("button", "Settings");
   }
 
+  /** One on each library card without notes, also on a card without a title. */
+  get cardNotesButtons(): Locator {
+    return this.#screen.getByRole("button", "Add Notes");
+  }
+
   /** A library card, found by its title. */
   resultTitle(title: string): Locator {
     return this.#screen.getByText(title);

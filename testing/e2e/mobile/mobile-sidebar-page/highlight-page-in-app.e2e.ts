@@ -90,12 +90,21 @@ describe("highlight a page in the in-app browser", () => {
         { timeout: 30_000 },
       )
       .toBe(1);
-    const links = await backend.rows<RelationshipRow>(
-      account,
-      "content_entities_relationships",
-      { source_id: `eq.${annotation!.id}` },
-    );
-    expect(links.map((link) => link.target_id)).toContain(saved.id);
+    // The server stores the note first and its links in a later write.
+    let links: RelationshipRow[] = [];
+    await expect
+      .poll(
+        async () => {
+          links = await backend.rows<RelationshipRow>(
+            account,
+            "content_entities_relationships",
+            { source_id: `eq.${annotation!.id}` },
+          );
+          return links.map((link) => link.target_id);
+        },
+        { timeout: 30_000 },
+      )
+      .toContain(saved.id);
     // The quote lives on the text selector the annotation references.
     const selectorIds = links
       .map((link) => link.target_id)

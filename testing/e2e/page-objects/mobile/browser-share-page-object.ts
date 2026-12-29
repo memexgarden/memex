@@ -62,7 +62,9 @@ export class BrowserSharePageObject {
       const targets = this.memexTarget;
       await targets.first().waitFor({ state: "visible", timeout: 15_000 });
       const count = await targets.count();
-      if (index >= count) {
+      // The sheet can reload its list here and count none, and the first tap
+      // waits for its target.
+      if (index > 0 && index >= count) {
         throw new Error(
           `No "Memex" share target opened ${appId}. The last one opened ${opened}.`,
         );

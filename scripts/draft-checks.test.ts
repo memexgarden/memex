@@ -93,7 +93,7 @@ test("a draft push validates only its changed sources on the merged tree", (t) =
 });
 
 for (const step of ["ship-all", "push-all"]) {
-  test(`${step} stops on findings before starting full remote CI`, (t) => {
+  test(`${step} stops on findings before the phone tests and full remote CI`, (t) => {
     const x = setup(t);
     x.addDraftCI();
     for (const file of [
@@ -110,7 +110,9 @@ for (const step of ["ship-all", "push-all"]) {
     }
     writeFileSync(
       join(x.root, "scripts/dev/local-mobile-review.mjs"),
-      "process.exit(0);\n",
+      `import { appendFileSync } from "node:fs";
+appendFileSync(process.env.CALLS, "phone tests\\n");
+`,
     );
     git(x.root, "add", ".");
     git(x.root, "commit", "-m", "Install publication scripts");
@@ -137,14 +139,14 @@ for (const step of ["ship-all", "push-all"]) {
     assert.match(blocked.stderr, /open findings/);
     assert.doesNotMatch(
       x.calls(),
-      /remote-babysit|ci.yml\/runs|agent-review-local-pass|pr ready/,
+      /phone tests|remote-babysit|ci.yml\/runs|agent-review-local-pass|pr ready/,
     );
     assert.equal(git(x.origin, "for-each-ref", "refs/heads/feature/trial"), "");
     const checked = run(0);
     assert.equal(checked.status, 2, checked.stdout + checked.stderr);
     assert.match(
       x.calls(),
-      /run review:local[\s\S]*labels\[\]=remote-babysit[\s\S]*ci.yml\/runs/,
+      /run review:local[\s\S]*phone tests[\s\S]*labels\[\]=remote-babysit[\s\S]*ci.yml\/runs/,
     );
     assert.equal(x.calls().match(/^run review:local$/gm)?.length, 2);
     assert.doesNotMatch(x.calls(), /agent-review-local-pass|pr ready/);
