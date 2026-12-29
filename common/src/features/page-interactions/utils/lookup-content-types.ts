@@ -80,6 +80,10 @@ export const inferLookupContentTypesFromExternalId = (
   if (/^\d{6,}$/.test(externalId)) {
     return ["twitter", "tiktok"];
   }
+  // The first X posts have an ID of a few digits. A name can look the same.
+  if (/^\d{1,5}$/.test(externalId)) {
+    return ["twitter", "twitterProfile", "instagramProfile"];
+  }
   if (/^[A-Za-z0-9_]{1,15}$/.test(externalId)) {
     return ["twitterProfile", "instagramProfile"];
   }
