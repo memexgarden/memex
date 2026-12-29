@@ -8,8 +8,9 @@ checks mobile changes before a merge. The rest of the pipeline is in
 
 `app.base.json` sets `runtimeVersion: { policy: "fingerprint" }`. The Expo
 fingerprint, configured in `client/touchpoints/mobile/fingerprint.config.js`,
-hashes everything native: dependencies with native code, config plugins and
-native config. A JavaScript-only change keeps the fingerprint.
+hashes dependencies with native code, config plugins, native config and every
+patch of the app's direct dependencies. JavaScript of the app itself is not in
+it.
 
 - **Fingerprint unchanged, bundle inputs changed**: `mobile-ota-<platform>`
   publishes an EAS Update to the `production` channel. Installed apps with the

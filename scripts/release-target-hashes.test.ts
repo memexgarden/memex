@@ -267,4 +267,23 @@ test("computes hashes for every contract target and isolates changes per target"
     base["mobile-native-android"],
   );
   assert.equal(mobileOtaHashes.sdk, base.sdk);
+
+  // A patch can change native code of the app without any other native change.
+  // A patch of a package that only the web uses starts no store build.
+  for (const [file, isInApp] of [
+    ["patches/expo-share-intent@9.0.0.patch", true],
+    ["patches/@base-ui__react@1.9.0.patch", false],
+  ] as const) {
+    const hashes = await computeReleaseTargetHashes({
+      repoRoot,
+      ref: commitChanging(file, scratch),
+    });
+    for (const target of ["mobile-native-ios", "mobile-native-android"]) {
+      assert.equal(
+        hashes[target] !== base[target],
+        isInApp,
+        `${file} -> ${target}`,
+      );
+    }
+  }
 });

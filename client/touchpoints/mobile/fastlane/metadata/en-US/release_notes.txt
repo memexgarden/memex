@@ -1,4 +1,4 @@
-Photos that you share with Memex stay in the order you selected. Switching accounts stops reading the photos of the previous account.
+Photos that you share with Memex stay in the order you selected. When you switch accounts, Memex stops reading photos shared with the previous account.
 
 If you retry a connection or switch back to Memex Cloud, the app now keeps track of the request even after the recovery screen closes.
 

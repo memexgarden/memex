@@ -24,6 +24,7 @@ const defaultRepoRoot = path.resolve(
 const MOBILE_FINGERPRINT_ARCHIVE_PATHS = [
   "client/touchpoints/mobile",
   "config",
+  "patches",
   "scripts/build-tools",
   "package.json",
   "pnpm-lock.yaml",

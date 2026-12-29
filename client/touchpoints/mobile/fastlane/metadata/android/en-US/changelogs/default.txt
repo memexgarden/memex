@@ -1,6 +1,6 @@
 Sharing an image that Memex cannot open no longer closes the app. A shared photo is kept when you leave Memex at once.
 
-Photos stay in the order you selected. Switching accounts stops reading the photos of the previous account.
+Photos stay in the order you selected. When you switch accounts, Memex stops reading photos shared with the previous account.
 
 If you retry a connection or switch back to Memex Cloud, the app keeps track of the request after the recovery screen closes.
 
