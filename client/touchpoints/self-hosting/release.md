@@ -11,7 +11,11 @@ Run Release rehearsal. It signs with a temporary Ed25519 key and tests
 installation on Ubuntu x64 and ARM64 without publishing.
 
 Restrict the GitHub environment `self-hosted-signing` to main and set
-`MEMEX_SIGNING_PRIVATE_KEY` there (Ed25519 PKCS#8 PEM).
+`MEMEX_SIGNING_PRIVATE_KEY` there (Ed25519 PKCS#8 PEM). Only the package job selects this environment
+and reads the key. Do not copy the key into a repository secret. The rehearsal uses a
+temporary key. If signing fails, check the selected environment and both
+[reusable workflow calls](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#passing-secrets-to-nested-workflows).
+Never print a key to diagnose a missing value.
 
 Set these repository Actions variables.
 

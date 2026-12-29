@@ -44,6 +44,8 @@ jobs:
       actions: write
       deployments: read
     uses: ./.github/workflows/release-native.yml
+    secrets:
+      MEMEX_SIGNING_PRIVATE_KEY: ${{ secrets.MEMEX_SIGNING_PRIVATE_KEY }}
     with:
       prepared_hash: ${{ inputs.prepared_hash || '' }}
 

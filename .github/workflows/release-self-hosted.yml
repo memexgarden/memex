@@ -1,6 +1,9 @@
 name: Prepare self-hosted release
 on:
   workflow_call:
+    secrets:
+      MEMEX_SIGNING_PRIVATE_KEY:
+        required: false
     outputs:
       tag:
         value: ${{ jobs.package.outputs.tag }}

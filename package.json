@@ -300,7 +300,8 @@
     "turbo": "2.11.17",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "4.1.8",
-    "wrangler": "4.68.1"
+    "wrangler": "4.68.1",
+    "yaml": "2.9.1"
   },
   "simple-git-hooks": {
     "pre-commit": "command -v pnpm >/dev/null || { . \"${NVM_DIR:-$HOME/.nvm}/nvm.sh\" && nvm use >/dev/null; }; if [ -f scripts/dev/memex-instructions.mjs ]; then node scripts/dev/memex-instructions.mjs --check-index || exit 1; fi; pnpm exec lint-staged",

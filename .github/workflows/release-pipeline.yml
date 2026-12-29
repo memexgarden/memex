@@ -141,9 +141,8 @@ jobs:
     uses: ./.github/workflows/release-self-hosted.yml
     with:
       sha: ${{ needs.plan.outputs.sha }}
-      rehearsal: ${{ inputs.rehearsal }}
+      rehearsal: true
       previous: ${{ needs.plan.outputs.self_hosted_previous == 'true' }}
-    secrets: inherit
 
   backend:
     outputs:

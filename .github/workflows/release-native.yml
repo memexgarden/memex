@@ -1,6 +1,9 @@
 name: Prepare self-hosted candidate
 on:
   workflow_call:
+    secrets:
+      MEMEX_SIGNING_PRIVATE_KEY:
+        required: true
     inputs:
       prepared_hash:
         type: string
@@ -50,6 +53,8 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.changed == 'true' && needs.plan.outputs.hash != inputs.prepared_hash }}
     uses: ./.github/workflows/release-self-hosted.yml
+    secrets:
+      MEMEX_SIGNING_PRIVATE_KEY: ${{ secrets.MEMEX_SIGNING_PRIVATE_KEY }}
     with:
       sha: ${{ github.sha }}
       hash: ${{ needs.plan.outputs.hash }}

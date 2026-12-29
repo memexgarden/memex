@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, sign, verify } from "node:crypto";
 import {
+  mkdirSync,
+  symlinkSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -12,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import test, { type TestContext } from "node:test";
+import { parse } from "yaml";
 import { RELEASE_TARGET_IDS } from "./deploy/release/targets.mjs";
 
 const hash = "abcdef";
@@ -215,4 +218,97 @@ test("finalization writes a deployment only on success with a matching live tag"
   assert.equal(posts[0].environment, "release/self-hosted");
   assert.equal(posts[0].payload.hash, hash);
   assert.equal(posts[1].state, "success");
+});
+
+function signingInputs(caller: "release-native" | "release-pipeline") {
+  const job = parse(workflow(caller)).jobs["self-hosted"];
+  const mode = job.with.rehearsal;
+  assert.equal(mode, caller === "release-pipeline");
+  assert.equal(job.uses, "./.github/workflows/release-self-hosted.yml");
+  const signer = parse(workflow("release-self-hosted"));
+  const build = signer.jobs.package;
+  const step = build.steps.find(
+    (item: { name?: string }) => item.name === "Sign the verified candidate",
+  );
+  assert.equal(
+    build.environment,
+    "${{ inputs.rehearsal && 'self-hosted-rehearsal' || 'self-hosted-signing' }}",
+  );
+  assert.equal(build.env.REHEARSAL, "${{ inputs.rehearsal }}");
+  assert.equal(
+    step.env.PRIVATE_KEY,
+    "${{ !inputs.rehearsal && secrets.MEMEX_SIGNING_PRIVATE_KEY || '' }}",
+  );
+  assert.equal(
+    signer.on.workflow_call.secrets.MEMEX_SIGNING_PRIVATE_KEY.required,
+    false,
+  );
+  if (mode) {
+    assert.equal(job.secrets, undefined);
+    return { REHEARSAL: "true", PRIVATE_KEY: "" };
+  }
+  const prepare = parse(workflow("release")).jobs["prepare-native"];
+  assert.equal(prepare.uses, "./.github/workflows/release-native.yml");
+  const key = {
+    MEMEX_SIGNING_PRIVATE_KEY: "${{ secrets.MEMEX_SIGNING_PRIVATE_KEY }}",
+  };
+  assert.deepEqual(prepare.secrets, key);
+  assert.deepEqual(job.secrets, key);
+  assert.equal(
+    parse(workflow(caller)).on.workflow_call.secrets.MEMEX_SIGNING_PRIVATE_KEY
+      .required,
+    true,
+  );
+  return {
+    REHEARSAL: "false",
+    PRIVATE_KEY: String(privateKey.export({ format: "pem", type: "pkcs8" })),
+  };
+}
+
+test("the production signing step requires a key and produces a verifiable manifest", (t) => {
+  const { file, run } = fixture(t);
+  const script = parse(workflow("release-self-hosted")).jobs.package.steps.find(
+    (item: { name?: string }) => item.name === "Sign the verified candidate",
+  ).run;
+  const command = `
+    cd "$RUNNER_TEMP"
+    mkdir -p candidate
+    ${script}
+  `;
+  symlinkSync(
+    join(import.meta.dirname, "..", "scripts"),
+    file("scripts"),
+    "dir",
+  );
+  mkdirSync(file("dist/release/self-hosting"), { recursive: true });
+  writeFileSync(
+    file("dist/release/self-hosting/release-manifest-payload.json"),
+    payload,
+  );
+  const manifest = file("candidate/release-manifest.json");
+  assert.notEqual(run(command).status, 0);
+  assert.equal(existsSync(manifest), false);
+  const result = run(command, signingInputs("release-native"));
+  assert.equal(result.status, 0, result.logs);
+  assert.deepEqual(JSON.parse(readFileSync(manifest, "utf8")), document);
+  assert.equal(existsSync(file("release.key")), false);
+
+  const temporary = generateKeyPairSync("ed25519");
+  writeFileSync(
+    file("release.key"),
+    temporary.privateKey.export({ format: "pem", type: "pkcs8" }),
+  );
+  const rehearsal = run(command, signingInputs("release-pipeline"));
+  assert.equal(rehearsal.status, 0, rehearsal.logs);
+  const signed = JSON.parse(readFileSync(manifest, "utf8"));
+  assert.equal(signed.keyId, "rehearsal");
+  assert.ok(
+    verify(
+      null,
+      payload,
+      temporary.publicKey,
+      Buffer.from(signed.signature, "base64url"),
+    ),
+  );
+  assert.equal(existsSync(file("release.key")), false);
 });
