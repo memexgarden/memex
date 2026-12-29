@@ -41,7 +41,7 @@
     "node": ">=24 <25"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.27.1",
+    "@modelcontextprotocol/sdk": "1.32.0",
     "@sentry/browser": "10.37.0",
     "@supabase/supabase-js": "2.93.2",
     "@tiptap/core": "3.26.0",
