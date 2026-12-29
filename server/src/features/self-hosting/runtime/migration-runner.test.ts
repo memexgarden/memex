@@ -101,15 +101,30 @@ async function migrationFiles() {
   );
 }
 
+// The snapshot checks each original checksum on upgrades and records the
+// same history on fresh installs, in addition to the file the runner records.
+async function snapshotHistory() {
+  const sql = await readFile(
+    path.join(migrationsDir, "20261228170000_snapshot_40d363a452401063.sql"),
+    "utf8",
+  );
+  const checks = sql.matchAll(
+    /WHERE filename = '([^']+\.sql)' AND sha256 = '([a-f0-9]{64})'/g,
+  );
+  return Array.from(checks, ([, filename, sha256]) => ({ filename, sha256 }));
+}
+
 describe("migration runner", () => {
   it("applies nothing on a migrated database and its ledger matches the migration files", async () => {
     const backend = await createTestBackend();
     onTestFinished(() => backend.close());
     const files = await migrationFiles();
+    const history = await snapshotHistory();
+    expect(history).toHaveLength(24);
     const before = await ledger(backend);
     expect(
       before.map(({ filename, sha256 }) => ({ filename, sha256 })),
-    ).toEqual(files);
+    ).toEqual([...history, ...files]);
 
     const run = await runMigrations(backend);
     expect(run.code).toBe(0);
@@ -158,7 +173,7 @@ describe("migration runner", () => {
       name,
       sha256: before.find((row) => row.filename === name)!.sha256,
     }));
-    const changed = before.at(-1)!.filename;
+    const changed = order.at(-1)!;
     const original = await readFile(path.join(changedDir, changed), "utf8");
     await writeFile(path.join(changedDir, changed), `${original}\n-- edited\n`);
 

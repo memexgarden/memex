@@ -19,10 +19,7 @@ const SCRIPT = fileURLToPath(
   new URL("./checks/check-sql-migrations.ts", import.meta.url),
 );
 const DIR = "server/database/migrations";
-const BASELINE = `${DIR}/20261217120000_baseline.sql`;
-const REAL_BASELINE = readFileSync(
-  fileURLToPath(new URL(`../${BASELINE}`, import.meta.url)),
-);
+const SNAPSHOT = `${DIR}/20261228170000_snapshot_40d363a452401063.sql`;
 const NOTES = `${DIR}/20261218090000_create_notes.sql`;
 const NOTES_SQL =
   "create table public.notes (id uuid primary key);\n-- Notes of a user.\n";
@@ -41,7 +38,7 @@ function write(repo: string, files: Record<string, string | Buffer>) {
 function repository(
   context: TestContext,
   files: Record<string, string | Buffer> = {
-    [BASELINE]: REAL_BASELINE,
+    [`${DIR}/20261217000000_initial.sql`]: "select 1;\n",
     [NOTES]: NOTES_SQL,
   },
 ): string {
@@ -132,7 +129,6 @@ test("fails a new migration that sorts before the newest one of the base", (cont
 
 test("fails each deletion, move, rename and edit, also of a comment, staged or not", (context) => {
   const repo = repository(context, {
-    [BASELINE]: REAL_BASELINE,
     [NOTES]: NOTES_SQL,
     [`${DIR}/20261218100000_gone.sql`]: "select 'gone';\n",
     [`${DIR}/20261218110000_moved.sql`]: "select 'moved';\n",
@@ -163,18 +159,19 @@ test("fails each deletion, move, rename and edit, also of a comment, staged or n
   );
 });
 
-test("protects the real baseline against a new comment and a move out of the folder", (context) => {
-  const edited = repository(context);
-  appendFileSync(path.join(edited, BASELINE), "-- A note.\n");
+test("protects the public snapshot against a new comment and a move out of the folder", (context) => {
+  const sql = readFileSync(new URL(`../${SNAPSHOT}`, import.meta.url));
+  const edited = repository(context, { [SNAPSHOT]: sql });
+  appendFileSync(path.join(edited, SNAPSHOT), "-- A note.\n");
   commit(edited);
   const result = check(edited);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, new RegExp(`  ${BASELINE} changed\\.`));
+  assert.ok(result.stderr.includes(`  ${SNAPSHOT} changed.`));
 
-  const moved = repository(context);
-  write(moved, { "server/database/old/baseline.sql": REAL_BASELINE });
-  rmSync(path.join(moved, BASELINE));
-  assert.match(check(moved).stderr, /baseline\.sql is deleted or moved\./);
+  const moved = repository(context, { [SNAPSHOT]: sql });
+  write(moved, { "server/database/old/snapshot.sql": sql });
+  rmSync(path.join(moved, SNAPSHOT));
+  assert.ok(check(moved).stderr.includes(`  ${SNAPSHOT} is deleted or moved.`));
 });
 
 test("fails without a base, and with a base that is not a commit", (context) => {
