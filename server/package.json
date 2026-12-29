@@ -44,7 +44,7 @@
     "@modelcontextprotocol/sdk": "1.27.1",
     "@sentry/browser": "10.37.0",
     "@supabase/supabase-js": "2.93.2",
-    "@tiptap/core": "3.26.0",
+    "@tiptap/core": "3.30.5",
     "@tiptap/extension-image": "3.26.0",
     "@tiptap/pm": "3.26.0",
     "@tiptap/starter-kit": "3.26.0",
