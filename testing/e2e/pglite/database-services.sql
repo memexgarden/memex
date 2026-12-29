@@ -13,6 +13,14 @@ alter default privileges in schema public grant all on tables
 alter default privileges in schema public grant all on sequences
     to anon, authenticated, service_role;
 
+-- PGlite runs the snapshot directly, bypassing ensureMigrationTable in migrate.mjs.
+create schema memex_migrations;
+create table memex_migrations.ledger (
+    filename text primary key,
+    sha256 text not null,
+    applied_at timestamptz not null default now()
+);
+
 create schema extensions;
 create schema _realtime;
 create schema realtime;
