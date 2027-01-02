@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { onTestFinished, vi } from "vitest";
 import type { AuthSessionPayload } from "@app/common/features/auth/services/types";
 import { createAppUICapabilities } from "@/features/core/live/ui/app-ui-capabilities";
@@ -19,9 +21,9 @@ export async function setupObsidianTestApp(
 ) {
   const app = await setupSharedReadApp(options);
   stubDomGlobals();
-  // React finishes an unmount in a setImmediate task, which still needs the
-  // page. On a slow computer a timer can fire before that task.
-  onTestFinished(() => new Promise((resolve) => setImmediate(resolve)));
+  // React finishes unmounts in Scheduler tasks that read window.event and can
+  // yield across multiple setImmediate turns under CPU load.
+  onTestFinished(() => drainReactWork());
   const { globalLogic, services, storage } = app;
   const readSession = vi.fn(services.auth.refreshIdToken);
   services.auth.refreshIdToken = readSession;
@@ -112,6 +114,22 @@ export function withToken(
   accessToken: string,
 ): AuthSessionPayload {
   return { ...session, accessToken };
+}
+
+function ReactSchedulerDrain({ onReady }: { onReady: () => void }) {
+  // Effect: signals after React drains all queued passive-effect work before Happy-DOM teardown
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
+  return null;
+}
+
+function drainReactWork(): Promise<void> {
+  return new Promise((resolve) => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    root.render(<ReactSchedulerDrain onReady={resolve} />);
+  });
 }
 
 /** The database needs the Node environment, so the page classes come here. */
