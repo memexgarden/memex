@@ -73,8 +73,6 @@ export async function setupDashboard(options?: {
         : value,
     );
   }
-  // The app pages have a doctype, and the formula renderer needs one.
-  Object.defineProperty(document, "compatMode", { value: "CSS1Compat" });
   const { globalLogic, sql } = app;
   const own = await seedOwnNote(app);
   await sql.query(

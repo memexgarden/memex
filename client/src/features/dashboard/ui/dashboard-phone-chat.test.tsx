@@ -1,5 +1,6 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import { installExpectedConsoleCallTracker } from "@app/common/features/core/utils/expected-console";
+import { setupChatAccounts } from "@/features/ai-chat/ui/test-fixtures/ai-chat-accounts-app";
 import { PROVIDER_MODEL } from "@/features/ai-chat/ui/test-fixtures/ai-chat-stream-lifecycle-fixtures";
 import type { ExtUIEvent } from "@/features/core/live/ui/types";
 import { setupDashboard } from "./test-fixtures/dashboard-page";
@@ -9,6 +10,12 @@ const button = (name: string) =>
     (element) =>
       (element.getAttribute("aria-label") ?? element.textContent) === name,
   );
+
+it("exposes standards mode as soon as the test document is stubbed so KaTeX does not warn", async () => {
+  await setupChatAccounts();
+  expect(document.compatMode).toBe("CSS1Compat");
+  await import("katex");
+}, 30_000);
 
 it("checks the AI provider only after the settings of the page load", async () => {
   const app = await setupDashboard({ isNotLoaded: true });
