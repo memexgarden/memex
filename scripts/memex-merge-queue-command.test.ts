@@ -11,7 +11,7 @@ import {
 } from "./agent-review-fixtures.ts";
 import { localPassBody, pullTextHash } from "./agent-review-local-pass.ts";
 
-const repo = "memexgarden/memex-v2-preview";
+const repo = "memexgarden/memex";
 const maintainer = "blackforestboi";
 const text = { title: "Import Memex v1", body: "## Intent" };
 
