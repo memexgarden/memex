@@ -30,4 +30,7 @@ export const mapTimestamps = (row: {
         ? row.updated_at
         : new Date(row.updated_at).getTime()
       : Date.now(),
+  ...(typeof row.updated_at === "string" && row.updated_at.trim().length > 0
+    ? { updated_at_iso: row.updated_at.trim() }
+    : {}),
 });

@@ -49,8 +49,13 @@ export class GlobalUIUnsavedNotesController {
             )
           : undefined;
         const baseUpdatedAt = entry.baseUpdatedAt ?? earlier?.baseUpdatedAt;
-        const entryWithBase =
-          baseUpdatedAt !== undefined ? { ...entry, baseUpdatedAt } : entry;
+        const baseUpdatedAtIso =
+          entry.baseUpdatedAtIso ?? earlier?.baseUpdatedAtIso;
+        const entryWithBase = {
+          ...entry,
+          ...(baseUpdatedAt !== undefined ? { baseUpdatedAt } : {}),
+          ...(baseUpdatedAtIso !== undefined ? { baseUpdatedAtIso } : {}),
+        };
         const stored =
           keepsPageData && earlier
             ? withFullReferences(entryWithBase, earlier.unsavedReferences)

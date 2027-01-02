@@ -1,14 +1,11 @@
 import { Deferred, Effect, Result } from "effect";
 import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
-import { waitForStoredNote } from "@/features/core/utils/stored-note-wait";
 import { AccountChangedError } from "@/features/core/utils/require-current-account";
-import {
-  notePage,
-  applyRetriedNoteSource,
-  prepareRetryUnsavedReferences,
-  resolveReceiptSavedSource,
-} from "./annotation-save-source";
 import { captureNoteDraft } from "./note-save-draft";
+import {
+  retrySingleUnsavedAnnotationSaveEffect,
+  type SavedAnnotationRevision,
+} from "./note-save-conflict";
 import { SavedPdfIds } from "./saved-pdf-ids";
 import { mergeUnsavedReferenceEntities } from "./note-save-draft-reconcile";
 import { loadAndReconcileUnsavedAnnotationSaves } from "./note-save-draft-load";
@@ -90,6 +87,10 @@ export class GlobalUIAnnotationSaveQueueController {
 
   private readonly savedPdfIds = new SavedPdfIds();
   private readonly matchedDraftKeys = new Set<string>();
+  private readonly lastSavedRevisions = new Map<
+    string,
+    SavedAnnotationRevision
+  >();
 
   private draftKey(ownerId: string, annotationId: string, savedAt: number) {
     return JSON.stringify([ownerId, annotationId, savedAt]);
@@ -97,6 +98,7 @@ export class GlobalUIAnnotationSaveQueueController {
 
   resetAccount(): void {
     this.matchedDraftKeys.clear();
+    this.lastSavedRevisions.clear();
     this.deps.serverAnnotationSnapshots.clear();
   }
 
@@ -250,114 +252,31 @@ export class GlobalUIAnnotationSaveQueueController {
           const key = this.key(ownerId, id);
           this.activeAnnotationSaveIds.add(key);
           const result = yield* Effect.result(
-            Effect.gen({ self: this }, function* () {
-              if (!(yield* this.deps.hasUnsavedAnnotationSaveEntry(entry)))
-                return false;
-              const prepared = yield* prepareRetryUnsavedReferences({
-                savedPdfId: this.savedPdfIds.get(
-                  ownerId,
-                  entry.targetContentId,
-                ),
-                state: this.state,
-                entry,
-                pageInteractions: this.deps.bgModules.pageInteractions,
-                buildSourceContentUnsavedReferenceForNoteSave: (contentId) =>
-                  this.deps.buildSourceContentUnsavedReferenceForNoteSave(
-                    contentId,
-                  ),
-              });
-              const save = yield* Effect.result(
-                Effect.tryPromise({
-                  // oxlint-disable-next-line architecture/logic-signal -- Rule W: the submitted retry survives view cleanup.
-                  try: () =>
-                    this.deps.bgModules.pageInteractions.saveAnnotationWithRelationships(
-                      {
-                        expectedUserId: ownerId,
-                        retrySavedAt: entry.savedAt,
-                        annotationId: id,
-                        ...notePage(entry),
-                        annotationMetadata: {
-                          content: prepared.noteContent,
-                          ...(entry.noteEntity.private === true
-                            ? { private: true }
-                            : {}),
-                        },
-                        unsavedReferences: prepared.unsavedReferences,
-                        relatedContentIds: prepared.relatedContentIds,
-                        publicToken: entry.publicToken,
-                        sharedResourceId: entry.sharedResourceId,
-                        tag_ids: entry.tag_ids,
-                        isUpdate: entry.isUpdate,
-                      },
-                    ),
-                  catch: (error) => error,
-                }),
-              );
-              if (Result.isFailure(save)) {
-                // An automatic replay can save the note while this retry waits.
-                const draft = yield* Effect.result(
-                  this.deps.hasUnsavedAnnotationSaveEntry(entry),
-                );
-                if (Result.isSuccess(draft) && !draft.success) return false;
-                return yield* Effect.fail(save.failure);
-              }
-              const saveResult = save.success;
-              const saveContentResult =
-                saveResult && !("processingRequestId" in saveResult)
-                  ? saveResult
-                  : undefined;
-              const saveReceiptResult =
-                saveResult && "processingRequestId" in saveResult
-                  ? saveResult
-                  : undefined;
-              let sourcePageId: string | undefined;
-              if (saveReceiptResult) {
-                yield* this.releaseEditsBehind(key);
-                yield* waitForStoredNote(
-                  this.deps.bgModules.pageInteractions,
-                  saveReceiptResult.processingRequestId,
-                  (id) => {
-                    sourcePageId = id;
-                  },
-                );
-              }
-              const receiptSavedSourceEntity =
-                saveReceiptResult && prepared.sourceRef
-                  ? yield* resolveReceiptSavedSource({
-                      sourcePageId,
-                      pageInteractions: this.deps.bgModules.pageInteractions,
-                      sourceContentUnsavedReference: prepared.sourceRef,
-                      noteId: id,
-                    })
-                  : undefined;
-              yield* this.deps.removeUnsavedAnnotationSaveEntries(entry);
-              if (
+            retrySingleUnsavedAnnotationSaveEffect({
+              deps: this.deps,
+              ownerId,
+              entry,
+              savedPdfId: this.savedPdfIds.get(ownerId, entry.targetContentId),
+              isCurrent: () =>
                 !signal.aborted &&
                 this.state.user?.id === ownerId &&
-                !this.queuedAnnotationSaves[key]
-              ) {
-                applyRetriedNoteSource({
-                  deps: this.deps,
-                  retrySourceRef: prepared.sourceRef,
-                  storedSource: prepared.storedSource,
-                  saveContentResult,
-                  receiptSavedSourceEntity,
-                  targetContentId: entry.targetContentId,
-                  noteId: id,
-                });
-                this.deps.applySavedUnsavedReferenceEntities({
-                  saveResult: saveContentResult,
-                  unsavedReferences: prepared.unsavedReferences,
-                });
-                this.deps.markOptimisticNotePersisted(id);
-              }
-              return true;
+                !this.queuedAnnotationSaves[key],
+              releaseEditsBehind: () => this.releaseEditsBehind(key),
+              rememberMatched: () => {
+                this.matchedDraftKeys.add(
+                  this.draftKey(ownerId, id, entry.savedAt),
+                );
+              },
             }).pipe(failOnThrow, Effect.ensuring(this.finishSave(key))),
           );
           if (Result.isFailure(result)) {
             failed.push(id);
             this.reportRetryFailure(result.failure);
-          } else if (result.success) succeeded.push(id);
+          } else if (result.success === "conflict") {
+            failed.push(id);
+          } else if (result.success === "succeeded") {
+            succeeded.push(id);
+          }
         }
         return { succeeded, failed };
       }),
@@ -407,6 +326,8 @@ export class GlobalUIAnnotationSaveQueueController {
 
   private finishSave(id: string): Effect.Effect<void> {
     return Effect.gen({ self: this }, function* () {
+      const savedRevision = this.lastSavedRevisions.get(id);
+      this.lastSavedRevisions.delete(id);
       this.activeAnnotationSaveIds.delete(id);
       this.slowSaves.delete(id);
       this.lastFinishedSaves.set(id, ++this.finishedSaves);
@@ -414,8 +335,27 @@ export class GlobalUIAnnotationSaveQueueController {
       if (!queued) return;
       delete this.queuedAnnotationSaves[id];
       queued.releaseTab();
+      const nextRequest = savedRevision
+        ? {
+            ...queued.request,
+            resolvedBaseRevision: savedRevision,
+            ...(queued.request.draft &&
+            queued.request.draft.baseUpdatedAt === undefined &&
+            savedRevision.updatedAt !== undefined
+              ? {
+                  draft: {
+                    ...queued.request.draft,
+                    baseUpdatedAt: savedRevision.updatedAt,
+                    ...(savedRevision.updatedAtIso
+                      ? { baseUpdatedAtIso: savedRevision.updatedAtIso }
+                      : {}),
+                  },
+                }
+              : {}),
+          }
+        : queued.request;
       const exit = yield* Effect.exit(
-        this.runAnnotationSaveRequest(queued.request),
+        this.runAnnotationSaveRequest(nextRequest),
       );
       yield* Deferred.done(queued.answer, exit);
     });
@@ -491,6 +431,12 @@ export class GlobalUIAnnotationSaveQueueController {
               key == null ? Effect.void : this.releaseEditsBehind(key),
             ),
           ),
+        onServerRevisionSaved:
+          key == null
+            ? undefined
+            : (revision) => {
+                this.lastSavedRevisions.set(key, revision);
+              },
         note: normalizedNote,
         targetContentId,
         pregeneratedId,

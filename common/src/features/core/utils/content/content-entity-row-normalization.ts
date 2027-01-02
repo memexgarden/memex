@@ -318,6 +318,7 @@ export const buildContentEntityFromLibraryLookupRow = (
       ? (joinedContent.metadata as Record<string, unknown>)
       : {};
 
+  const contentTimestamps = mapTimestamps(joinedContent);
   const payload = toCommonJson({
     ...metadata,
     status: joinedContent.lifecycle_status ?? undefined,
@@ -328,7 +329,10 @@ export const buildContentEntityFromLibraryLookupRow = (
     tag_ids: tagIds,
     tag_ratings: tagRatings,
     created_at: mapTimestamps(row).created_at,
-    updated_at: mapTimestamps(joinedContent).updated_at,
+    updated_at: contentTimestamps.updated_at,
+    ...(joinedContent.type === "annotation" && contentTimestamps.updated_at_iso
+      ? { updated_at_iso: contentTimestamps.updated_at_iso }
+      : {}),
   });
 
   return asContentEntity(payload, options) ?? undefined;

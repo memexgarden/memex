@@ -90,7 +90,7 @@ function buildOwnNoteResponse(params: {
 
 function buildSlowSaveDraft(params: {
   annotationId: string;
-  pageId: string;
+  pageId?: string;
   text: string;
   private?: boolean;
   tagIds?: string[];
@@ -98,37 +98,37 @@ function buildSlowSaveDraft(params: {
   savedAt?: number;
   baseUpdatedAt?: number;
 }): UnsavedAnnotationSaveEntry {
-  const page = buildPageEntity(params.pageId);
+  const pageId = params.pageId ?? "page-1";
+  const base =
+    params.baseUpdatedAt !== undefined
+      ? { baseUpdatedAt: params.baseUpdatedAt }
+      : {};
   return {
     annotationId: params.annotationId,
-    targetContentId: params.pageId,
-    referenceCacheKey: params.pageId,
+    targetContentId: pageId,
+    referenceCacheKey: pageId,
     noteEntity: {
       ...buildAnnotationEntity(params.annotationId, "", {
-        content: buildDraftContent(params.pageId, params.text),
+        content: buildDraftContent(pageId, params.text),
         user_id: "user-1",
         tag_ids: params.tagIds ?? [],
         ...(params.private === true ? { private: true } : {}),
       }),
       unsaved: true,
       localSaveFailed: true,
-      ...(params.baseUpdatedAt !== undefined
-        ? { baseUpdatedAt: params.baseUpdatedAt }
-        : {}),
+      ...base,
     },
-    relatedContentIds: [params.pageId],
+    relatedContentIds: [pageId],
     unsavedReferences: [
       {
-        clientReferenceId: params.pageId,
-        entity: { ...page, unsaved: true },
+        clientReferenceId: pageId,
+        entity: { ...buildPageEntity(pageId), unsaved: true },
       },
     ],
     tag_ids: params.tagIds ?? [],
     isUpdate: params.isUpdate ?? false,
     savedAt: params.savedAt ?? 1,
-    ...(params.baseUpdatedAt !== undefined
-      ? { baseUpdatedAt: params.baseUpdatedAt }
-      : {}),
+    ...base,
   };
 }
 
@@ -187,7 +187,6 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
   it("clears a confirmed create backup on raw ownReferences load without shadowing note count", async () => {
     const draft = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Self-hosted note",
     });
     const { globalLogic, setOwnReferences, getStored } =
@@ -226,7 +225,6 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
   it("does not clear a backup on an initial cached match without a raw server response", async () => {
     const draft = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Text A",
       isUpdate: true,
       baseUpdatedAt: 100,
@@ -255,14 +253,12 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
     let held = false;
     const createA = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Text A",
       isUpdate: false,
       savedAt: 1,
     });
     const newerEditB = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Text B",
       isUpdate: true,
       savedAt: 2,
@@ -303,7 +299,6 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
   it("clears a matching slow edit once raw server updated_at advances, keeping later remote edits clean", async () => {
     const slowEditB = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Text B",
       isUpdate: true,
       baseUpdatedAt: 100,
@@ -347,7 +342,6 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
   it("preserves an ambiguous edit without baseUpdatedAt on matching A without overriding newer B or offering Retry", async () => {
     const ambiguousA = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Text A",
       isUpdate: true,
     });
@@ -384,17 +378,15 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
     ]);
   });
 
-  it("keeps pending back-to-A and legacy edits across partial refresh stamped B, then recovers on B", async () => {
+  it("keeps pending back-to-A and legacy edits across partial refresh stamped B, then preserves them without Retry on newer B", async () => {
     const editBackToA = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Text A",
       isUpdate: true,
       baseUpdatedAt: 100,
     });
     const legacyPendingA = buildSlowSaveDraft({
       annotationId: "note-legacy",
-      pageId: "page-1",
       text: "Legacy A",
       isUpdate: true,
     });
@@ -445,24 +437,29 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
       }),
     );
     await globalLogic.loadNotesForContentId("page-1", true);
-    expect(globalLogic.state.contentEntities["note-1"]).toMatchObject({
-      localSaveFailed: true,
-      content: editBackToA.noteEntity.content,
-    });
-    expect(globalLogic.state.contentEntities["note-legacy"]).toMatchObject({
-      localSaveFailed: true,
-      content: legacyPendingA.noteEntity.content,
-    });
-    expect((await getStored()).map((entry) => entry.annotationId)).toEqual([
-      "note-1",
-      "note-legacy",
+    for (const [id, remoteText, draftText] of [
+      ["note-1", "Text B", "Text A"],
+      ["note-legacy", "Legacy B", "Legacy A"],
+    ] as const) {
+      expect(globalLogic.state.contentEntities[id]).not.toHaveProperty(
+        "localSaveFailed",
+      );
+      expect(JSON.stringify(globalLogic.state.contentEntities[id])).toContain(
+        remoteText,
+      );
+      expect(globalLogic.state.preservedLocalNoteDraftsById[id]?.text).toBe(
+        draftText,
+      );
+    }
+    expect(await getStored()).toMatchObject([
+      { annotationId: "note-1", matchedServerUpdatedAt: 200 },
+      { annotationId: "note-legacy", matchedServerUpdatedAt: 200 },
     ]);
   });
 
   it("restores a draft that removes an excluded highlight relationship even when JSON matches", async () => {
     const draftWithoutHighlight = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Highlight note",
       isUpdate: true,
       baseUpdatedAt: 100,
@@ -472,7 +469,7 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
     setOwnReferences(
       buildOwnNoteResponse({
         notes: [
-          buildSavedNote("note-1", "Highlight note", { updated_at: 200 }),
+          buildSavedNote("note-1", "Highlight note", { updated_at: 100 }),
         ],
         noteRefs: {
           "note-1": {
@@ -498,21 +495,23 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
   it("keeps unconfirmed edits when content, privacy, or tags differ without marking a saved page unsaved", async () => {
     const textDraft = buildSlowSaveDraft({
       annotationId: "note-text",
-      pageId: "page-1",
       text: "Second text",
       isUpdate: true,
+      baseUpdatedAt: 200,
     });
     const privateDraft = buildSlowSaveDraft({
       annotationId: "note-private",
-      pageId: "page-1",
       text: "Same text",
       private: true,
+      isUpdate: true,
+      baseUpdatedAt: 200,
     });
     const taggedDraft = buildSlowSaveDraft({
       annotationId: "note-tagged",
-      pageId: "page-1",
       text: "Same text",
       tagIds: ["tag-1"],
+      isUpdate: true,
+      baseUpdatedAt: 200,
     });
     const { globalLogic, setOwnReferences, getStored } =
       await setupDraftLoadTest([textDraft, privateDraft, taggedDraft]);
@@ -520,8 +519,11 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
       buildOwnNoteResponse({
         notes: [
           buildSavedNote("note-text", "First text", { updated_at: 200 }),
-          buildSavedNote("note-private", "Same text", { private: false }),
-          buildSavedNote("note-tagged", "Same text"),
+          buildSavedNote("note-private", "Same text", {
+            private: false,
+            updated_at: 200,
+          }),
+          buildSavedNote("note-tagged", "Same text", { updated_at: 200 }),
         ],
       }),
     );
@@ -571,14 +573,17 @@ describe("loading unsaved annotation drafts against raw authenticated server sta
   });
 
   it("does not copy unsaved draft content onto a content-less server refresh", async () => {
+    const serverFirstText = buildSavedNote("note-1", "First text", {
+      updated_at: 100,
+    });
     const draft = buildSlowSaveDraft({
       annotationId: "note-1",
-      pageId: "page-1",
       text: "Second text",
+      isUpdate: true,
+      baseUpdatedAt: serverFirstText.updated_at,
     });
     const { globalLogic, setOwnReferences, getStored } =
       await setupDraftLoadTest([draft]);
-    const serverFirstText = buildSavedNote("note-1", "First text");
     setOwnReferences(buildOwnNoteResponse({ notes: [serverFirstText] }));
 
     await globalLogic.loadNotesForContentId("page-1", true);

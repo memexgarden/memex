@@ -418,6 +418,7 @@ export function saveAnnotationWithRelationships(
     sharedResourceId?: string;
     tag_ids: string[];
     isUpdate: boolean;
+    expectedUpdatedAt?: string | number | null;
   },
 ): Promise<SaveContentOutput | SaveContentReceiptOutput | void> {
   // A page that another save brings only asks for a receipt here.
@@ -436,6 +437,9 @@ export function saveAnnotationWithRelationships(
     relatedContentIds: params.relatedContentIds,
     ...(params.sourcePage ? { sourcePage: params.sourcePage } : {}),
     ...(unsavedReferences?.length ? { unsavedReferences } : {}),
+    ...(params.expectedUpdatedAt !== undefined
+      ? { expectedUpdatedAt: params.expectedUpdatedAt }
+      : {}),
     sourceContentExternalId: params.sourceContentExternalId,
   } satisfies SaveContentInput;
 

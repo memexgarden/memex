@@ -16,7 +16,12 @@ import { normalizeAnnotationTagIds } from "../utils/normalize-annotation-tag-ids
 import { assertUnsavedReferencesCanBeSaved } from "../utils/assert-unsaved-references-can-be-saved";
 import { belongsToAnotherAccount } from "../utils/belongs-to-another-account";
 import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
+import {
+  isStaleAnnotationConflictError,
+  isValidExpectedUpdatedAt,
+} from "@app/common/features/annotations/types";
 import { getContentEntityById } from "../utils/get-content-entity-by-id";
+import { runInAnnotationSaveTurn } from "../utils/run-in-save-turn";
 import type { FunctionHandlerDeps } from "../../core/handlers/types";
 import { getContentEntityCreatedAt } from "@app/common/features/page-interactions/utils/content-entity-created-at";
 import type {
@@ -27,6 +32,10 @@ import type {
 
 type AnnotationSaveLogicDeps = {
   storage: Pick<FunctionHandlerDeps["storage"], "pageInteractions">;
+  services?: Pick<
+    FunctionHandlerDeps["services"],
+    "backendSentry" | "workOwnership"
+  >;
 };
 
 export class AnnotationSaveLogic extends Logic<
@@ -60,7 +69,20 @@ export class AnnotationSaveLogic extends Logic<
           new Error("Content entity ID must be a valid UUID"),
         );
       }
-      const hasStoredNote = yield* this.assertNoteCanBeSaved({
+      if (
+        payload.expectedUpdatedAt !== undefined &&
+        !isValidExpectedUpdatedAt(payload.expectedUpdatedAt)
+      ) {
+        return yield* Effect.fail(
+          Object.assign(
+            new Error(
+              "expectedUpdatedAt must be null, a finite timestamp, or an ISO date string",
+            ),
+            { httpStatus: 400 },
+          ),
+        );
+      }
+      yield* this.assertNoteCanBeSaved({
         annotationId,
         userId,
       });
@@ -86,15 +108,6 @@ export class AnnotationSaveLogic extends Logic<
         ...(payload.relatedContentIds ?? []),
       ]);
 
-      const existingAnnotation = yield* attempt(() =>
-        getContentEntityById({
-          deps: this.deps,
-          userId,
-          contentEntityId: annotationId,
-        }),
-      );
-      const isUpdate = existingAnnotation?.type === "annotation";
-
       const annotationMetadata = {
         content: annotation.content,
         text: annotation.text,
@@ -110,54 +123,101 @@ export class AnnotationSaveLogic extends Logic<
         noteReferenceIds: normalizedReferenceContentIds,
       });
 
-      if (!hasStoredNote) {
-        // The save below replaces the text of a stored note without a check of
-        // the owner. An owner never changes, so store the note first: of two
-        // saves at the same time, only one can.
-        yield* attemptWrite(() =>
-          this.deps.storage.pageInteractions.upsertContentEntity({
-            row: {
-              id: annotationId,
-              type: "annotation",
-              user_id: userId,
-              metadata: toCommonJson(annotationMetadata),
-            },
-            ignoreDuplicates: true,
-          }),
-        );
-        yield* this.assertNoteCanBeSaved({ annotationId, userId });
-      }
+      const persistWrite = Effect.gen({ self: this }, function* () {
+        const hasPrecondition = payload.expectedUpdatedAt !== undefined;
+        let isUpdate: boolean;
+        if (hasPrecondition) {
+          isUpdate = payload.expectedUpdatedAt !== null;
+        } else {
+          const hasStoredNote = yield* this.assertNoteCanBeSaved({
+            annotationId,
+            userId,
+          });
+          const existingAnnotation = yield* attempt(() =>
+            getContentEntityById({
+              deps: this.deps,
+              userId,
+              contentEntityId: annotationId,
+            }),
+          );
+          isUpdate = existingAnnotation?.type === "annotation";
 
-      yield* this.deps.storage.pageInteractions.saveAnnotationWithRelationships(
-        {
-          closedPageIds,
-          userId,
-          annotationId,
-          annotationMetadata,
-          newSelectors: [],
-          sourceContentExternalId: payload.sourceContentExternalId,
-          relatedContentIds: normalizeAnnotationReferenceIds(
-            normalizedReferenceContentIds,
-          ),
-          tag_ids: normalizeAnnotationTagIds(annotation.tag_ids),
-          isUpdate,
-          createdAt: getContentEntityCreatedAt(annotation),
-        },
-      );
+          if (!hasStoredNote) {
+            // The save below replaces the text of a stored note without a check of
+            // the owner. An owner never changes, so store the note first: of two
+            // saves at the same time, only one can.
+            yield* attemptWrite(() =>
+              this.deps.storage.pageInteractions.upsertContentEntity({
+                row: {
+                  id: annotationId,
+                  type: "annotation",
+                  user_id: userId,
+                  metadata: toCommonJson(annotationMetadata),
+                },
+                ignoreDuplicates: true,
+              }),
+            );
+            yield* this.assertNoteCanBeSaved({ annotationId, userId });
+          }
+        }
 
-      const [savedAnnotation] = yield* attempt(() =>
-        this.deps.storage.pageInteractions.getContentEntitiesByIds(
-          [annotationId],
-          { user_id: userId },
-        ),
-      );
-      if (!savedAnnotation || savedAnnotation.type !== "annotation") {
-        return yield* Effect.fail(
-          new Error(
-            `Failed to reload saved annotation for content id ${annotationId}`,
+        yield* this.deps.storage.pageInteractions
+          .saveAnnotationWithRelationships({
+            closedPageIds,
+            userId,
+            annotationId,
+            annotationMetadata,
+            newSelectors: [],
+            sourceContentExternalId: payload.sourceContentExternalId,
+            relatedContentIds: normalizeAnnotationReferenceIds(
+              normalizedReferenceContentIds,
+            ),
+            tag_ids: normalizeAnnotationTagIds(annotation.tag_ids),
+            isUpdate,
+            createdAt: getContentEntityCreatedAt(annotation),
+            ...(payload.expectedUpdatedAt !== undefined
+              ? { expectedUpdatedAt: payload.expectedUpdatedAt }
+              : {}),
+          })
+          .pipe(
+            Effect.catch((error) =>
+              isStaleAnnotationConflictError(error)
+                ? this.assertNoteCanBeSaved({ annotationId, userId }).pipe(
+                    Effect.andThen(Effect.fail(error)),
+                  )
+                : Effect.fail(error),
+            ),
+          );
+
+        const [savedAnnotation] = yield* attempt(() =>
+          this.deps.storage.pageInteractions.getContentEntitiesByIds(
+            [annotationId],
+            { user_id: userId },
           ),
         );
-      }
+        if (!savedAnnotation || savedAnnotation.type !== "annotation") {
+          return yield* Effect.fail(
+            new Error(
+              `Failed to reload saved annotation for content id ${annotationId}`,
+            ),
+          );
+        }
+        return { isUpdate, savedAnnotation };
+      });
+
+      // Create-only writes are already atomic via `ON CONFLICT DO NOTHING RETURNING id`.
+      // Serialize updates and unguarded writes so a conditional UPDATE cannot
+      // interleave with `save_annotation_with_relationships`.
+      const needsAnnotationTurn =
+        this.deps.services != null && payload.expectedUpdatedAt !== null;
+      const { isUpdate, savedAnnotation } = needsAnnotationTurn
+        ? yield* runInAnnotationSaveTurn({
+            userId,
+            annotationId,
+            services: this.deps.services!,
+            work: persistWrite,
+          })
+        : yield* persistWrite;
 
       const contentEntityId = annotationId;
       const responseEntity = {

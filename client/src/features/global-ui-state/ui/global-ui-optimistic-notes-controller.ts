@@ -80,17 +80,26 @@ export class GlobalUIOptimisticNotesController {
           unsaved?: boolean;
           localSaveFailed?: boolean;
           baseUpdatedAt?: number;
+          baseUpdatedAtIso?: string;
         })
       | undefined;
-    const baseUpdatedAt =
-      existing &&
+    const isServerBackedExisting =
+      existing != null &&
       existing.unsaved !== true &&
       existing.localSaveFailed !== true &&
-      !this.clientStampedNotes.has(existing) &&
+      !this.clientStampedNotes.has(existing);
+    const baseUpdatedAt =
+      isServerBackedExisting &&
       typeof existing.updated_at === "number" &&
       Number.isFinite(existing.updated_at)
         ? existing.updated_at
         : existing?.baseUpdatedAt;
+    const baseUpdatedAtIso =
+      isServerBackedExisting &&
+      typeof existing.updated_at_iso === "string" &&
+      existing.updated_at_iso.trim().length > 0
+        ? existing.updated_at_iso.trim()
+        : existing?.baseUpdatedAtIso;
     const userId = params.existingAnnotation?.user_id ?? this.state.user?.id;
 
     return {
@@ -108,6 +117,7 @@ export class GlobalUIOptimisticNotesController {
       updated_at: Date.now(),
       unsaved: true,
       ...(baseUpdatedAt !== undefined ? { baseUpdatedAt } : {}),
+      ...(baseUpdatedAtIso !== undefined ? { baseUpdatedAtIso } : {}),
     };
   }
 
@@ -261,24 +271,40 @@ export class GlobalUIOptimisticNotesController {
     };
   }
 
-  markOptimisticNotePersisted(noteId: AnnotationEntity["id"]): void {
+  markOptimisticNotePersisted(
+    noteId: AnnotationEntity["id"],
+    savedRevision?: { updatedAt?: number; updatedAtIso?: string },
+  ): void {
     const persistedNote = this.state.contentEntities[noteId];
     if (persistedNote?.type !== "annotation") {
       return;
     }
     const {
       localSaveFailed: _localSaveFailed,
+      baseUpdatedAt: _baseUpdatedAt,
+      baseUpdatedAtIso: _baseUpdatedAtIso,
       ...noteWithoutLocalSaveFailure
     } = persistedNote as AnnotationEntity & {
       unsaved?: boolean;
       localSaveFailed?: boolean;
+      baseUpdatedAt?: number;
+      baseUpdatedAtIso?: string;
     };
 
+    const hasServerTimestamp =
+      typeof savedRevision?.updatedAt === "number" &&
+      Number.isFinite(savedRevision.updatedAt);
     const persisted = {
       ...noteWithoutLocalSaveFailure,
+      ...(hasServerTimestamp ? { updated_at: savedRevision.updatedAt } : {}),
+      ...(savedRevision?.updatedAtIso
+        ? { updated_at_iso: savedRevision.updatedAtIso }
+        : {}),
       unsaved: false,
     };
-    this.clientStampedNotes.add(persisted);
+    if (!hasServerTimestamp) {
+      this.clientStampedNotes.add(persisted);
+    }
 
     this.deps.setSharedState({
       contentEntities: {

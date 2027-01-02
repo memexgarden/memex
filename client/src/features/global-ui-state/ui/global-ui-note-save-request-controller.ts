@@ -5,7 +5,11 @@ import type {
   SaveNoteToPageResult,
   UnsavedAnnotationSaveEntry,
 } from "./annotation-save-types";
-import { isReadOnlyDemoAccountError } from "@app/common/features/core/utils/read-only-demo-error";
+import {
+  extractSavedAnnotationRevision,
+  getLiveSaveExpectedUpdatedAt,
+} from "./note-save-conflict";
+import { handleNoteSaveFailureEffect } from "./note-save-failure";
 import {
   notePage,
   applySavedNoteSource,
@@ -14,7 +18,6 @@ import {
 import { waitForStoredNote } from "@/features/core/utils/stored-note-wait";
 import { hasSlowReference } from "@app/common/features/page-interactions/handlers/types";
 import type { AnnotationEntity } from "@app/common/features/page-interactions/types";
-import type { ExtUIEvent } from "@/features/core/live/ui/types";
 import { failOnThrow } from "../utils/fail-on-throw";
 import {
   captureNoteDraft,
@@ -46,6 +49,7 @@ type GlobalUINoteSaveRequestControllerDeps = Pick<
   | "incrementInFlightSourceContentSave"
   | "keepDraftOfSlowSave"
   | "markOptimisticNotePersisted"
+  | "markUnsavedAnnotationSaveMatched"
   | "removeUnsavedAnnotationSaveEntries"
   | "resolveOnboardingSubstepIdsForNoteSave"
   | "rollbackOptimisticNoteCache"
@@ -226,6 +230,9 @@ export class GlobalUINoteSaveRequestController {
               ...(draft.baseUpdatedAt !== undefined
                 ? { baseUpdatedAt: draft.baseUpdatedAt }
                 : {}),
+              ...(draft.baseUpdatedAtIso !== undefined
+                ? { baseUpdatedAtIso: draft.baseUpdatedAtIso }
+                : {}),
             };
 
             if (sourceContentUnsavedReference) {
@@ -260,6 +267,10 @@ export class GlobalUINoteSaveRequestController {
                   sharedResourceId: options?.sharedResourceId,
                   tag_ids: alltag_ids,
                   isUpdate: isUpdate ?? false,
+                  expectedUpdatedAt: getLiveSaveExpectedUpdatedAt(
+                    entry,
+                    request.resolvedBaseRevision,
+                  ),
                 },
               ),
             );
@@ -299,11 +310,6 @@ export class GlobalUINoteSaveRequestController {
                 "Failed to clear persisted unsaved annotation save",
                 { error: cleared.failure },
               );
-            if (!request.isCurrent()) {
-              if (trackedSourceContentSave)
-                this.deps.decrementInFlightSourceContentSave(targetContentId);
-              return;
-            }
             const saveContentResult =
               saveResult && !("processingRequestId" in saveResult)
                 ? saveResult
@@ -312,6 +318,15 @@ export class GlobalUINoteSaveRequestController {
               saveResult && "processingRequestId" in saveResult
                 ? saveResult
                 : undefined;
+            const savedRevision = extractSavedAnnotationRevision(
+              saveContentResult?.entity,
+            );
+            if (savedRevision) request.onServerRevisionSaved?.(savedRevision);
+            if (!request.isCurrent()) {
+              if (trackedSourceContentSave)
+                this.deps.decrementInFlightSourceContentSave(targetContentId);
+              return;
+            }
             const receiptSavedSourceEntity =
               saveReceiptResult && sourceContentUnsavedReference
                 ? yield* resolveReceiptSavedSource({
@@ -374,136 +389,25 @@ export class GlobalUINoteSaveRequestController {
                 );
             }
             if (request.isCurrent())
-              this.deps.markOptimisticNotePersisted(noteId);
+              this.deps.markOptimisticNotePersisted(noteId, savedRevision);
           }).pipe(failOnThrow),
         );
         if (Result.isFailure(outcome)) {
-          const error = outcome.failure;
-          this.deps.bgModules.errorHandling.events.emitDetached({
-            type: "captureError",
-            error,
-            options: {
-              context: "global-ui-state:note-save",
-              errorClass: "red",
-            },
+          return yield* handleNoteSaveFailureEffect({
+            deps: this.deps,
+            error: outcome.failure,
+            request,
+            sameAccount,
+            noteId,
+            optimisticReferenceTargetId,
+            optimisticCacheSnapshot,
+            unsavedAnnotationSaveEntry,
+            draft,
+            trackedSourceContentSave,
+            sourceSaveTrackingHandedOff,
+            keepDraftOfPreviousAccount: (entry) =>
+              this.keepDraftOfPreviousAccount(entry),
           });
-          if (trackedSourceContentSave && !sourceSaveTrackingHandedOff) {
-            this.deps.decrementInFlightSourceContentSave(targetContentId);
-          }
-          const page = this.state.contentEntities[targetContentId];
-          if (
-            request.isCurrent() &&
-            (trackedSourceContentSave ||
-              unsavedAnnotationSaveEntry?.unsavedReferences.some(
-                (ref) => ref.pendingPage,
-              )) &&
-            !isReadOnlyDemoAccountError(error) &&
-            page &&
-            page.type !== "pdf" &&
-            (!this.deps.hasInFlightSourceContentSave(targetContentId) ||
-              this.state.pendingSearchEntries[targetContentId]?.loadState ===
-                "running")
-          ) {
-            this.deps.setSharedState({
-              contentEntities: {
-                ...this.state.contentEntities,
-                [targetContentId]: { ...page, unsaved: true },
-              },
-              failedPageSave: { pageId: targetContentId, noteId },
-            });
-          }
-          // A read-only denial cannot be retried as an offline draft.
-          const readOnly = isReadOnlyDemoAccountError(error);
-          const fallbackDraft =
-            !readOnly &&
-            unsavedAnnotationSaveEntry == null &&
-            draft != null &&
-            noteId != null &&
-            optimisticCacheSnapshot != null
-              ? {
-                  ...draft,
-                  annotationId: noteId,
-                  noteEntity: {
-                    ...draft.noteEntity,
-                    id: noteId,
-                  },
-                }
-              : undefined;
-          const entryToPreserve = unsavedAnnotationSaveEntry ?? fallbackDraft;
-          if (
-            request.isCurrent() &&
-            noteId != null &&
-            optimisticCacheSnapshot != null &&
-            (readOnly || entryToPreserve == null)
-          ) {
-            this.deps.rollbackOptimisticNoteCache({
-              noteId,
-              targetContentId: optimisticReferenceTargetId,
-              ...optimisticCacheSnapshot,
-            });
-          }
-          if (readOnly) {
-            if (unsavedAnnotationSaveEntry)
-              yield* Effect.ignore(
-                this.deps.removeUnsavedAnnotationSaveEntries(
-                  unsavedAnnotationSaveEntry,
-                ),
-              );
-            if (request.isCurrent()) this.deps.showReadOnlyDemoAccountOverlay();
-            return;
-          }
-          if (entryToPreserve == null && !sameAccount() && draft) {
-            const annotationId = noteId ?? request.pregeneratedId;
-            if (annotationId) {
-              yield* this.keepDraftOfPreviousAccount({
-                ...draft,
-                annotationId,
-                noteEntity: {
-                  ...draft.noteEntity,
-                  id: annotationId,
-                  localSaveFailed: true,
-                },
-              });
-              return annotationId;
-            }
-          }
-          if (entryToPreserve != null) {
-            const failedNoteEntity = {
-              ...entryToPreserve.noteEntity,
-              localSaveFailed: true,
-            } as UnsavedAnnotationSaveEntry["noteEntity"];
-            const failedEntry = {
-              ...entryToPreserve,
-              noteEntity: failedNoteEntity,
-            };
-            const failedNoteId = failedEntry.annotationId;
-            if (request.isCurrent())
-              this.deps.setSharedState({
-                contentEntities: {
-                  ...this.state.contentEntities,
-                  [failedNoteId]: failedNoteEntity,
-                },
-              });
-            yield* this.deps.upsertUnsavedAnnotationSaveEntry(failedEntry);
-            if (!sameAccount()) return noteId;
-            // oxlint-disable-next-line architecture/logic-signal -- Rule W: the note save runs to the end after cleanup, so its failure is still reported.
-            this.deps.events.emitDetached({
-              type: "showError",
-              errorCategory: "red",
-              message:
-                "There was an issue saving your note. We saved it to local storage so you can retry",
-            } as ExtUIEvent);
-            return noteId;
-          }
-
-          // oxlint-disable-next-line architecture/logic-signal -- Rule W: the note save runs to the end after cleanup, so its failure is still reported.
-          if (sameAccount())
-            this.deps.events.emitDetached({
-              type: "showError",
-              errorCategory: "red",
-              message: "Error saving note to page: " + (error as Error).message,
-            } as ExtUIEvent);
-          return yield* Effect.fail(error);
         }
       }),
     );

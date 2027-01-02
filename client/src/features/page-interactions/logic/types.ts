@@ -501,6 +501,7 @@ export interface PageInteractionsBackgroundRemoteInterface extends BackgroundMod
     sharedResourceId?: string;
     tag_ids: string[];
     isUpdate: boolean;
+    expectedUpdatedAt?: string | number | null;
   }): Promise<SaveContentOutput | SaveContentReceiptOutput | void>;
   setAnnotationPrivate(params: {
     annotationId: string;

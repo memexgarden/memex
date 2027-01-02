@@ -1,4 +1,5 @@
 import { READ_ONLY_DEMO_ACCOUNT_ERROR_CODE } from "@app/common/features/demo-mode/types";
+import { STALE_ANNOTATION_CONFLICT_ERROR_CODE } from "@app/common/features/annotations/types";
 import { YOUTUBE_VIDEO_UNAVAILABLE_ERROR_CODE } from "@app/common/features/youtube/types";
 import type { PageInteractionsEvent } from "../logic/types";
 import { isSaveCreditsErrorCode } from "@app/common/features/core/utils/billing/save-credits-error-code";
@@ -27,6 +28,7 @@ const SAVE_OUTBOX_MAX_PAUSE_INTERVALS = 12;
 export const isNonRetryableSaveErrorCode = (code: unknown): boolean =>
   isSaveCreditsErrorCode(code) ||
   code === "SAVE_CONTENT_NOT_ALLOWED" ||
+  code === STALE_ANNOTATION_CONFLICT_ERROR_CODE ||
   code === READ_ONLY_DEMO_ACCOUNT_ERROR_CODE ||
   code === SOCIAL_PROVIDER_NOT_CONFIGURED_ERROR_CODE ||
   code === YOUTUBE_VIDEO_UNAVAILABLE_ERROR_CODE;

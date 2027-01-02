@@ -1,4 +1,8 @@
-import { extractTextFromTiptapJSON } from "@app/common/features/annotations/types";
+import {
+  extractTextFromTiptapJSON,
+  hasAnnotationRevisionAdvanced,
+  parseUpdatedAtIso,
+} from "@app/common/features/annotations/types";
 import { normalizeUrl } from "@app/common/features/core/utils/url-utils/normalize";
 import { extractReferencesFromTiptapJSON as extractReferencesAndTagsFromTiptapJSON } from "@app/common/features/core/utils/content/extract-references-from-tiptap";
 import {
@@ -128,17 +132,24 @@ function matchesDeterministicSelectorPayload(
 type DraftServerMatch =
   "apply" | "skip-keep" | "mark-matched" | "confirm-remove";
 
+function hasKnownBaseRevision(entry: UnsavedAnnotationSaveEntry): boolean {
+  return (
+    (typeof entry.baseUpdatedAt === "number" &&
+      Number.isFinite(entry.baseUpdatedAt)) ||
+    parseUpdatedAtIso(entry.baseUpdatedAtIso) !== undefined
+  );
+}
+
 function hasServerRevisionAdvance(
   annotation: AnnotationEntity,
   entry: UnsavedAnnotationSaveEntry,
 ): boolean {
-  return (
-    typeof entry.baseUpdatedAt === "number" &&
-    Number.isFinite(entry.baseUpdatedAt) &&
-    typeof annotation.updated_at === "number" &&
-    Number.isFinite(annotation.updated_at) &&
-    annotation.updated_at > entry.baseUpdatedAt
-  );
+  return hasAnnotationRevisionAdvanced({
+    serverUpdatedAt: annotation.updated_at,
+    serverUpdatedAtIso: annotation.updated_at_iso,
+    baseUpdatedAt: entry.baseUpdatedAt,
+    baseUpdatedAtIso: entry.baseUpdatedAtIso,
+  });
 }
 
 function matchesStoredAnnotation(params: {
@@ -527,12 +538,8 @@ function matchesCurrentStoredNote(params: {
 
 /**
  * Classifies a backup against raw authenticated server evidence when present,
- * falling back to non-destructive cache comparison otherwise:
- * - `"confirm-remove"`: raw server match and `!isUpdate` or advancing revision.
- * - `"mark-matched"`: raw server match on an edit without `baseUpdatedAt`;
- *   persists `matchedServerUpdatedAt` to preserve the copy without blind Retry.
- * - `"skip-keep"`: already marked, cache-only match, or `updated_at <= baseUpdatedAt`.
- * - `"apply"`: missing or differing annotation, so restore the draft.
+ * falling back to non-destructive cache comparison otherwise. Never applies a
+ * Retry over a newer or ambiguous remote revision.
  */
 export function classifyUnsavedAnnotationDraft(params: {
   state: ReferenceCacheState;
@@ -544,18 +551,27 @@ export function classifyUnsavedAnnotationDraft(params: {
   const { entry, serverSnapshot, isMarkedMatched } = params;
   const { hasStoredNote, matches, storedText } =
     matchesCurrentStoredNote(params);
+  const draftText = extractTextFromTiptapJSON({
+    content: entry.noteEntity.content,
+  }).trim();
+  const hasTextConflict = hasStoredNote && !matches && storedText !== draftText;
+
   if (isMarkedMatched || entry.matchedServerUpdatedAt !== undefined) {
-    const draftText = extractTextFromTiptapJSON({
-      content: entry.noteEntity.content,
-    }).trim();
     return {
       match: "skip-keep",
-      exposesPreservedCopy:
-        hasStoredNote && !matches && storedText !== draftText,
+      exposesPreservedCopy: hasTextConflict,
     };
   }
   if (serverSnapshot) {
-    if (!matches) return { match: "apply", exposesPreservedCopy: false };
+    if (!matches) {
+      const canSafelyRetryUpdate =
+        entry.isUpdate &&
+        hasKnownBaseRevision(entry) &&
+        !hasServerRevisionAdvance(serverSnapshot.annotation, entry);
+      return canSafelyRetryUpdate
+        ? { match: "apply", exposesPreservedCopy: false }
+        : { match: "mark-matched", exposesPreservedCopy: hasTextConflict };
+    }
     if (
       !entry.isUpdate ||
       hasServerRevisionAdvance(serverSnapshot.annotation, entry)
@@ -563,7 +579,7 @@ export function classifyUnsavedAnnotationDraft(params: {
       return { match: "confirm-remove", exposesPreservedCopy: false };
     }
     return {
-      match: entry.baseUpdatedAt === undefined ? "mark-matched" : "skip-keep",
+      match: !hasKnownBaseRevision(entry) ? "mark-matched" : "skip-keep",
       exposesPreservedCopy: false,
     };
   }

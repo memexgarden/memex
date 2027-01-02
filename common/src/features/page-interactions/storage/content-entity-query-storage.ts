@@ -87,8 +87,52 @@ export function getContentEntitiesByRpcEffect(
     const entities = rows
       .map((row) => asContentEntity(row.payload, options))
       .filter((entity): entity is ContentEntity => entity != null);
-    return yield* attachCanonicalTagsEffect(db, userId, entities);
+    const entitiesWithRevisions = yield* attachAnnotationUpdatedAtIsoEffect(
+      db,
+      entities,
+    );
+    return yield* attachCanonicalTagsEffect(db, userId, entitiesWithRevisions);
   });
+}
+
+function attachAnnotationUpdatedAtIsoEffect(
+  db: CommonDataClient,
+  entities: ContentEntity[],
+): Effect.Effect<ContentEntity[]> {
+  const annotationIds = [
+    ...new Set(
+      entities
+        .filter((entity) => entity.type === "annotation")
+        .map((entity) => entity.id)
+        .filter(isUuidString),
+    ),
+  ];
+  if (annotationIds.length === 0) {
+    return Effect.succeed(entities);
+  }
+  return readDatabase(() =>
+    db
+      .from("content_entities")
+      .select("id, updated_at")
+      .in("id", annotationIds),
+  ).pipe(
+    Effect.map((rows) => {
+      const updatedAtIsoById = new Map<string, string>();
+      for (const row of rows ?? []) {
+        const timestamps = mapTimestamps(row);
+        if (timestamps.updated_at_iso) {
+          updatedAtIsoById.set(row.id, timestamps.updated_at_iso);
+        }
+      }
+      return entities.map((entity) => {
+        if (entity.type !== "annotation") return entity;
+        const updatedAtIso = updatedAtIsoById.get(entity.id);
+        return updatedAtIso
+          ? ({ ...entity, updated_at_iso: updatedAtIso } as ContentEntity)
+          : entity;
+      });
+    }),
+  );
 }
 
 export function attachCanonicalTagsToEntities(
@@ -311,6 +355,9 @@ export async function getDirectContentEntitiesByIds(
           user_id: row.user_id,
           created_at: timestamps.created_at,
           updated_at: timestamps.updated_at,
+          ...(row.type === "annotation" && timestamps.updated_at_iso
+            ? { updated_at_iso: timestamps.updated_at_iso }
+            : {}),
           tag_ids: [],
         } as unknown as ContentEntity,
         {

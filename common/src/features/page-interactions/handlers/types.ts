@@ -160,6 +160,12 @@ export interface SaveContentInput extends PublicSharedAccessInput {
   skipEnrichmentScheduling?: boolean;
   responseMode?: SaveContentResponseMode;
   tag_ids?: TagEntity["id"][];
+  /**
+   * Optimistic concurrency precondition for annotation writes:
+   * `null` requires creating a new row; a timestamp requires matching the
+   * stored `content_entities.updated_at` revision.
+   */
+  expectedUpdatedAt?: string | number | null;
   prefetchedXPost?: PrefetchedXPost;
   prefetchedXProfile?: PrefetchedXProfile;
 }
