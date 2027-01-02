@@ -4,6 +4,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -26,15 +27,30 @@ import { isSelectedShard } from "./ci/selected-tests.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const REMOTE = "scripts/checks/remote-client-tests.mjs";
+const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], {
+  encoding: "utf8",
+}).trim();
 
 function setup(t: TestContext) {
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "remote-")));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const active = path.join(directory, "active");
   const root = path.join(directory, "work");
   const origin = path.join(directory, "origin.git");
   const bin = path.join(directory, "bin");
+  mkdirSync(active);
   mkdirSync(root);
   mkdirSync(bin);
+  const eventually = async (check: () => boolean, message: string) => {
+    for (let i = 0; i < 200 && !check(); i++) await sleep(25);
+    assert.ok(check(), message);
+  };
+  t.after(async () => {
+    await eventually(
+      () => readdirSync(active).length === 0,
+      "detached cleanup processes finish before teardown",
+    );
+    rmSync(directory, { recursive: true, force: true });
+  });
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const write = (file: string, text: string) => {
@@ -70,10 +86,28 @@ function setup(t: TestContext) {
 
   const calls = path.join(directory, "calls");
   writeFileSync(calls, "");
+  writeFileSync(`${calls}.git`, "");
+  // Tracks detached git cleanup so tests can wait for completion before rmSync.
+  writeFileSync(
+    path.join(bin, "git"),
+    `#!/bin/sh
+marker="${active}/git-$$"
+: > "$marker"
+trap 'rm -f "$marker"' EXIT
+"${REAL_GIT}" "$@"
+status=$?
+echo "$*" >> "${calls}.git"
+exit $status
+`,
+  );
+  chmodSync(path.join(bin, "git"), 0o755);
   // Answers like GitHub, and notes the pushed branch while the run exists.
   writeFileSync(
     path.join(bin, "gh"),
     `#!/bin/sh
+marker="${active}/gh-$$"
+: > "$marker"
+trap 'rm -f "$marker"' EXIT
 echo "$*" >> "${calls}"
 case "$*" in
   *"actions/runs?head_sha="*)
@@ -103,10 +137,6 @@ esac
     execFileSync("git", ["--git-dir", origin, "for-each-ref", "refs/heads"], {
       encoding: "utf8",
     }).trim();
-  const eventually = async (check: () => boolean, message: string) => {
-    for (let i = 0; i < 200 && !check(); i++) await sleep(25);
-    assert.ok(check(), message);
-  };
   const commitSecret = () => {
     // In two parts, so the check does not find it in this file.
     write("client/key.ts", `// ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}\n`);
@@ -126,6 +156,7 @@ esac
     remoteBranches,
     eventually,
     calls: () => readFileSync(calls, "utf8"),
+    gitCalls: () => readFileSync(`${calls}.git`, "utf8"),
     refsDuringRun: () => readFileSync(`${calls}.refs`, "utf8").trim(),
     run: (extra?: Record<string, string>) =>
       spawnSync(process.execPath, args, {
@@ -179,6 +210,7 @@ test("a failed test fails the run and shows its log", async (t) => {
     NO_LOG: "1",
   });
   assert.equal(unread.status, 1, unread.stdout + unread.stderr);
+  await x.eventually(() => x.remoteBranches() === "", "the branch is deleted");
 });
 
 test("trouble on GitHub is no test result", async (t) => {
@@ -217,7 +249,10 @@ test("the end of a run keeps the branch of a newer run", async (t) => {
   // The newer commit arrives while the first run is being watched.
   const result = x.run({ REPLACE_WITH: x.base });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  await sleep(500);
+  await x.eventually(
+    () => /:refs\/heads\//.test(x.gitCalls()),
+    "the cleanup push finished",
+  );
   assert.match(x.remoteBranches(), new RegExp(`^${x.base} `));
 });
 
