@@ -1,16 +1,13 @@
 import { Cause, Effect, Result } from "effect";
-import { STALE_ANNOTATION_CONFLICT_ERROR_CODE } from "@app/common/features/annotations/types";
 import type { PageInteractionsEvent } from "../logic/types";
 import { AccountChangedError } from "@/features/core/utils/require-current-account";
 import { isCloudOutage } from "@/features/core/utils/is-cloud-outage";
 import { isRejectedCloudRequest } from "@/features/core/utils/is-rejected-cloud-request";
 
 import type { QueuedSaveRequest } from "@/features/save-outbox/storage/types";
-import type {
-  SaveContentFunctionInput,
-  SaveContentInput,
-} from "@app/common/features/page-interactions/handlers/types";
+import type { SaveContentFunctionInput } from "@app/common/features/page-interactions/handlers/types";
 import { normalizeFailureMessage } from "./normalize-failure-message";
+import { preserveConflictedOutboxAnnotationDraft } from "./preserve-conflicted-outbox-draft";
 import type {
   OperationContext,
   PageInteractionsBackgroundDeps,
@@ -377,50 +374,19 @@ function replayQueuedSaveRequests({
               request.functionName === "save-content-entity" &&
               isStoredForGood(error);
             if (!isStored && isNonRetryableSaveErrorCode(errorCode)) {
-              if (
-                errorCode === STALE_ANNOTATION_CONFLICT_ERROR_CODE &&
-                annotationId &&
-                "data" in request.payload &&
-                ctx.deps.annotationBackups.preserveConflictedDraft
-              ) {
-                const payload = request.payload as SaveContentInput;
-                const data = payload.data as {
-                  content?: unknown;
-                  text?: string;
-                  private?: boolean;
-                  tag_ids?: string[];
-                };
-                const targetContentId =
-                  payload.sourcePage?.contentId ??
-                  payload.relatedContentIds?.[0] ??
-                  annotationId;
-                yield* ctx.deps.annotationBackups
-                  .preserveConflictedDraft({
-                    userId,
-                    annotationId,
-                    savedAt: request.createdAt,
-                    targetContentId,
-                    content: data.content,
-                    text: typeof data.text === "string" ? data.text : undefined,
-                    isPrivate: data.private === true,
-                    tagIds: payload.tag_ids ?? data.tag_ids,
-                    relatedContentIds: payload.relatedContentIds,
-                    isUpdate:
-                      payload.expectedUpdatedAt !== null &&
-                      payload.expectedUpdatedAt !== undefined,
-                  })
-                  .pipe(
-                    Effect.catch((backupError) =>
-                      Effect.sync(() =>
-                        reportFailure(
-                          ctx.deps,
-                          "page-interactions:preserve-conflicted-draft",
-                          backupError,
-                        ),
-                      ),
-                    ),
-                  );
-              }
+              yield* preserveConflictedOutboxAnnotationDraft({
+                deps: ctx.deps,
+                userId,
+                annotationId,
+                errorCode,
+                request,
+                onError: (backupError) =>
+                  reportFailure(
+                    ctx.deps,
+                    "page-interactions:preserve-conflicted-draft",
+                    backupError,
+                  ),
+              });
               // Nobody waits for this reply. Deleting the row would lose the save.
               failure = { error, stopRetrying: true, skipErrorReporting: true };
             } else if (!isStored && !rejectedImage) {

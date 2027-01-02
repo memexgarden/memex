@@ -1,5 +1,8 @@
 import { Effect } from "effect";
-import { extractTextFromTiptapJSON } from "@app/common/features/annotations/types";
+import {
+  extractTextFromTiptapJSON,
+  formatPreservedLocalDraftText,
+} from "@app/common/features/annotations/types";
 import { extractReferencesFromTiptapJSON as extractReferencesAndTagsFromTiptapJSON } from "@app/common/features/core/utils/content/extract-references-from-tiptap";
 import type { ContentEntity } from "@app/common/features/page-interactions/types";
 import type { ExtGlobalUIState, PreservedLocalNoteDraft } from "../types";
@@ -117,14 +120,16 @@ export function loadAndReconcileUnsavedAnnotationSaves(params: {
                   content: storedEntity.content,
                 }).trim()
               : undefined;
+          const hasNonTextConflict =
+            storedText !== undefined && storedText === draftText;
           preservedDrafts[entry.annotationId] = {
             userId: entry.noteEntity.user_id,
             savedAt: entry.savedAt,
-            text: draftText,
+            text: hasNonTextConflict
+              ? formatPreservedLocalDraftText(entry.noteEntity.content)
+              : draftText,
             content: entry.noteEntity.content,
-            ...(storedText !== undefined && storedText === draftText
-              ? { hasNonTextConflict: true }
-              : {}),
+            ...(hasNonTextConflict ? { hasNonTextConflict: true } : {}),
           };
         }
         if (match === "confirm-remove") {

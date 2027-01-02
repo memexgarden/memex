@@ -474,11 +474,25 @@ it("saves a follow-up edit cleanly after loading via page notes and toggling pri
   expect(globalLogic.state.contentEntities[note]).not.toHaveProperty(
     "localSaveFailed",
   );
+
+  // Toggle privacy again directly after a local save (ProseMirror key order in
+  // cache vs Postgres jsonb key order returned by set_annotation_private).
+  await globalLogic.setNotePrivate(note, false);
+  await globalLogic.saveNoteToPage(
+    buildNote("Edited after second privacy toggle"),
+    page,
+    note,
+    true,
+  );
+  expect(globalLogic.state.preservedLocalNoteDraftsById).toEqual({});
+  expect(globalLogic.state.contentEntities[note]).not.toHaveProperty(
+    "localSaveFailed",
+  );
   const stored = (await server.saved(firstUser.id)).find(
     ({ id }) => id === note,
   );
   expect(stored?.metadata).toMatchObject({
-    text: "Edited after privacy toggle",
-    private: true,
+    text: "Edited after second privacy toggle",
   });
+  expect(stored?.metadata?.private).toBeUndefined();
 }, 30_000);

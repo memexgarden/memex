@@ -182,7 +182,7 @@ export class GlobalUIStorage implements GlobalUIStorageInterface {
     );
   }
 
-  /** Stores a conflicted outbox edit as a non-retriable preserved draft so the user can view and copy it. */
+  /** Stores a conflicted outbox edit as a recoverable local draft so the user can view and copy it even if the remote note was deleted. */
   preserveConflictedDraft(params: {
     userId: string;
     annotationId: string;
@@ -194,6 +194,8 @@ export class GlobalUIStorage implements GlobalUIStorageInterface {
     tagIds?: string[];
     relatedContentIds?: string[];
     isUpdate: boolean;
+    baseUpdatedAt?: number;
+    baseUpdatedAtIso?: string;
   }): Effect.Effect<void, unknown> {
     const isDraft = (entry: Draft) =>
       entry.annotationId === params.annotationId &&
@@ -203,6 +205,12 @@ export class GlobalUIStorage implements GlobalUIStorageInterface {
         const drafts = yield* this.drafts();
         const existing = drafts.find(isDraft);
         if (existing && existing.savedAt > params.savedAt) return;
+        const baseUpdatedAt = params.baseUpdatedAt ?? existing?.baseUpdatedAt;
+        const baseUpdatedAtIso =
+          params.baseUpdatedAtIso ??
+          (params.baseUpdatedAt !== undefined
+            ? undefined
+            : existing?.baseUpdatedAtIso);
         const noteEntity = {
           ...(existing?.noteEntity ?? {}),
           id: params.annotationId,
@@ -216,13 +224,16 @@ export class GlobalUIStorage implements GlobalUIStorageInterface {
           updated_at: params.savedAt,
           unsaved: true as const,
           localSaveFailed: true as const,
+          ...(baseUpdatedAt !== undefined ? { baseUpdatedAt } : {}),
+          ...(baseUpdatedAtIso !== undefined ? { baseUpdatedAtIso } : {}),
         };
         const nextDraft: Draft = existing
           ? {
               ...existing,
               noteEntity,
               savedAt: Math.max(existing.savedAt, params.savedAt),
-              matchedServerUpdatedAt: existing.matchedServerUpdatedAt ?? 0,
+              ...(baseUpdatedAt !== undefined ? { baseUpdatedAt } : {}),
+              ...(baseUpdatedAtIso !== undefined ? { baseUpdatedAtIso } : {}),
             }
           : {
               annotationId: params.annotationId,
@@ -234,7 +245,8 @@ export class GlobalUIStorage implements GlobalUIStorageInterface {
               tag_ids: params.tagIds ?? [],
               isUpdate: params.isUpdate,
               savedAt: params.savedAt,
-              matchedServerUpdatedAt: 0,
+              ...(baseUpdatedAt !== undefined ? { baseUpdatedAt } : {}),
+              ...(baseUpdatedAtIso !== undefined ? { baseUpdatedAtIso } : {}),
             };
         const others = drafts.filter((entry) => !isDraft(entry));
         yield* this.storeDrafts([nextDraft, ...others]);

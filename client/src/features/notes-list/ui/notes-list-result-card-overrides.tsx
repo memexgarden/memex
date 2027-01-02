@@ -1,4 +1,7 @@
-import { extractTextFromTiptapJSON } from "@app/common/features/annotations/types";
+import {
+  extractTextFromTiptapJSON,
+  sameJsonValue,
+} from "@app/common/features/annotations/types";
 import { Button } from "@/features/core/ui/coss/button";
 import type { PreservedLocalNoteDraft } from "@/features/global-ui-state/types";
 import { NotesListLogic } from "./notes-list-logic";
@@ -75,8 +78,7 @@ export function getNotesListResultCardOverrides(params: {
     (rawPreservedDraft.text !== savedNoteText ||
       rawPreservedDraft.hasNonTextConflict === true ||
       (rawPreservedDraft.content != null &&
-        JSON.stringify(rawPreservedDraft.content) !==
-          JSON.stringify(note.content ?? null)));
+        !sameJsonValue(rawPreservedDraft.content, note.content ?? null)));
   const preservedLocalDraft =
     !hasLocalSaveFailed &&
     currentUserId != null &&

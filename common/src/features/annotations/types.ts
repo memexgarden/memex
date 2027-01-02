@@ -178,6 +178,80 @@ export function compareIsoTimestamps(
   return left.subMsMicros - right.subMsMicros;
 }
 
+export function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((item, index) => sameJsonValue(item, right[index]))
+    );
+  }
+  if (
+    !left ||
+    !right ||
+    typeof left !== "object" ||
+    typeof right !== "object"
+  ) {
+    return false;
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord).filter(
+    (key) => leftRecord[key] !== undefined,
+  );
+  const rightKeys = Object.keys(rightRecord).filter(
+    (key) => rightRecord[key] !== undefined,
+  );
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(rightRecord, key) &&
+      sameJsonValue(leftRecord[key], rightRecord[key]),
+  );
+}
+
+function collectLinkUrls(node: unknown, urls: string[]): void {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const child of node) collectLinkUrls(child, urls);
+    return;
+  }
+  const record = node as {
+    marks?: Array<{ type?: unknown; attrs?: { href?: unknown } }>;
+    content?: unknown;
+  };
+  if (Array.isArray(record.marks)) {
+    for (const mark of record.marks) {
+      if (
+        mark?.type === "link" &&
+        typeof mark.attrs?.href === "string" &&
+        mark.attrs.href.trim().length > 0
+      ) {
+        urls.push(mark.attrs.href.trim());
+      }
+    }
+  }
+  if (record.content) collectLinkUrls(record.content, urls);
+}
+
+export function formatPreservedLocalDraftText(content: unknown): string {
+  if (!content || typeof content !== "object") return "";
+  const plainText = extractTextFromTiptapJSON({
+    content: content as JSONContent,
+  }).trim();
+  const urls: string[] = [];
+  collectLinkUrls(content, urls);
+  const uniqueUrls = [...new Set(urls)].filter(
+    (url) => !plainText.includes(url),
+  );
+  if (uniqueUrls.length === 0) return plainText;
+  return plainText
+    ? `${plainText}\n${uniqueUrls.join("\n")}`
+    : uniqueUrls.join("\n");
+}
+
 export function hasAnnotationRevisionAdvanced(params: {
   serverUpdatedAt?: number;
   serverUpdatedAtIso?: string;

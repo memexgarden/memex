@@ -1,5 +1,8 @@
 import { Effect } from "effect";
-import { parseUpdatedAtIso } from "@app/common/features/annotations/types";
+import {
+  parseUpdatedAtIso,
+  sameJsonValue,
+} from "@app/common/features/annotations/types";
 import type { EventEmitter } from "@app/common/features/core/events/event-emitter";
 import type { ExtGlobalUIState } from "../types";
 import type {
@@ -157,8 +160,10 @@ export class GlobalUINoteActionsController {
                   record !== undefined &&
                   "content" in record &&
                   current?.type === "annotation" &&
-                  JSON.stringify(record.content ?? null) ===
-                    JSON.stringify(current.content ?? null);
+                  sameJsonValue(
+                    record.content ?? null,
+                    current.content ?? null,
+                  );
                 if (contentMatchesServer && serverUpdatedAt !== undefined) {
                   changes.confirmed = {
                     isPrivate,

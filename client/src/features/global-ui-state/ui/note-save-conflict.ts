@@ -1,7 +1,9 @@
 import { Effect, Result } from "effect";
 import {
   extractTextFromTiptapJSON,
+  formatPreservedLocalDraftText,
   isStaleAnnotationConflictError,
+  sameJsonValue,
   type AnnotationExpectedUpdatedAt,
 } from "@app/common/features/annotations/types";
 import type { AnnotationEntity } from "@app/common/features/page-interactions/types";
@@ -161,30 +163,40 @@ export function handleStaleAnnotationConflictEffect(params: {
 
     if (!isCurrent()) return serverAnnotation != null;
     const state = deps.getState();
-    const draftText = extractTextFromTiptapJSON({
+    const draftPlainText = extractTextFromTiptapJSON({
       content: entry.noteEntity.content,
     }).trim();
+    const serverText = serverAnnotation
+      ? extractTextFromTiptapJSON({ content: serverAnnotation.content }).trim()
+      : undefined;
+    const sameServerDocument =
+      serverAnnotation != null &&
+      sameJsonValue(serverAnnotation.content, entry.noteEntity.content) &&
+      Boolean(serverAnnotation.private) === Boolean(entry.noteEntity.private);
+    const hasNonTextConflict =
+      serverAnnotation != null &&
+      !sameServerDocument &&
+      serverText === draftPlainText;
     const nextContentEntities = serverAnnotation
       ? {
           ...state.contentEntities,
           [entry.annotationId]: { ...serverAnnotation, unsaved: false },
         }
       : state.contentEntities;
-    const serverText = serverAnnotation
-      ? extractTextFromTiptapJSON({ content: serverAnnotation.content }).trim()
-      : undefined;
-    const nextPreservedDrafts = {
-      ...state.preservedLocalNoteDraftsById,
-      [entry.annotationId]: {
-        userId: ownerId,
-        savedAt: entry.savedAt,
-        text: draftText,
-        content: entry.noteEntity.content,
-        ...(serverText !== undefined && serverText === draftText
-          ? { hasNonTextConflict: true }
-          : {}),
-      },
-    };
+    const nextPreservedDrafts = sameServerDocument
+      ? state.preservedLocalNoteDraftsById
+      : {
+          ...state.preservedLocalNoteDraftsById,
+          [entry.annotationId]: {
+            userId: ownerId,
+            savedAt: entry.savedAt,
+            text: hasNonTextConflict
+              ? formatPreservedLocalDraftText(entry.noteEntity.content)
+              : draftPlainText,
+            content: entry.noteEntity.content,
+            ...(hasNonTextConflict ? { hasNonTextConflict: true } : {}),
+          },
+        };
 
     deps.setSharedState({
       contentEntities: nextContentEntities,

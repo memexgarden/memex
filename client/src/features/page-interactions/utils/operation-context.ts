@@ -43,6 +43,8 @@ export interface PageInteractionsBackgroundDeps extends BackgroundModuleDeps {
       tagIds?: string[];
       relatedContentIds?: string[];
       isUpdate: boolean;
+      baseUpdatedAt?: number;
+      baseUpdatedAtIso?: string;
     }): Effect.Effect<void, unknown>;
   };
   browser: PageInteractionsBrowserServiceInterface;
