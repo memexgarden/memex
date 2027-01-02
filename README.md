@@ -1,4 +1,4 @@
-> **Pre-release snapshot.** We may replace this Git history before launch. The [original Memex extension](https://github.com/memexgarden/memex/tree/legacy) is available on the legacy branch.
+> The [original Memex extension](https://github.com/memexgarden/memex/tree/legacy) is available on the legacy branch.
 
 # Memex
 
