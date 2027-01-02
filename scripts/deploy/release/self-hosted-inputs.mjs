@@ -12,6 +12,7 @@ export const NATIVE_INPUTS = [
   "scripts/build-tools/*self-host*.mjs",
   "scripts/build-tools/build-edge-functions.mjs",
   "scripts/build-tools/bundle-launcher.mjs",
+  "scripts/build-tools/bundle-migration-runner.mjs",
   "scripts/build-tools/sync-directory.mjs",
   "scripts/deploy/stage-compiled-functions.mjs",
   "scripts/deploy/release/self-hosted-inputs.mjs",

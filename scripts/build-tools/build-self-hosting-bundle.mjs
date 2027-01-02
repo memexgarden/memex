@@ -1,6 +1,7 @@
 import { writeMigrationOrder } from "../../server/scripts/database/migration-plan.mjs";
 import { Effect } from "effect";
 import { bundleLauncher } from "./bundle-launcher.mjs";
+import { bundleMigrationRunner } from "./bundle-migration-runner.mjs";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -79,6 +80,11 @@ await mkdir(outputRoot, { recursive: true });
 await Effect.runPromise(
   bundleLauncher(path.join(outputRoot, "server/launcher")),
 );
+await Effect.runPromise(
+  bundleMigrationRunner(
+    path.join(outputRoot, "server/scripts/database/migrate.mjs"),
+  ),
+);
 const launcherManifestRaw = await readFile(
   path.join(outputRoot, "server/launcher/manifest.json"),
   "utf8",
@@ -127,10 +133,6 @@ const staticCopies = [
   [
     "server/services/railway/functions/always-on.json",
     "server/services/railway/functions/always-on.json",
-  ],
-  [
-    "server/scripts/database/migrate.mjs",
-    "server/scripts/database/migrate.mjs",
   ],
   [
     "server/scripts/database/migration-plan.mjs",

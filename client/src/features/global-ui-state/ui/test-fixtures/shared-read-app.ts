@@ -129,6 +129,9 @@ async function setupSharedBackground(options?: {
   const sql: TestServerAccess["sql"] = server?.sql ?? connection.driver;
   // Keep the Node test environment for PGlite's migration files.
   const page = new Window({ url: apiOrigin });
+  // App pages have a doctype; Happy-DOM leaves compatMode undefined, so a
+  // dynamic katex import resolving before dashboard setup warns about quirks mode.
+  Object.defineProperty(page.document, "compatMode", { value: "CSS1Compat" });
   vi.stubGlobal("window", page);
   vi.stubGlobal("document", page.document);
   vi.stubGlobal("localStorage", page.localStorage);

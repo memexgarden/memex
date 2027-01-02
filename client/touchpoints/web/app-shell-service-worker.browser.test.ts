@@ -1,8 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { Effect } from "effect";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chromium } from "playwright";
 import { test, type TestContext } from "vitest";
+import { bundleAppShellServiceWorker } from "../../build-config/web/app-shell-service-worker";
 
 const PAGE_PATH = "/mobile-saved-page/";
 const ASSET_TYPES = { js: "text/javascript", css: "text/css" };
@@ -17,9 +18,7 @@ const pageHtml = (version: number) => {
 
 /** The real worker in a browser, on a server that deploys versions of the page. */
 async function openSavedPages(onTestFinished: TestContext["onTestFinished"]) {
-  const worker = await readFile(
-    new URL("./app-shell-service-worker.js", import.meta.url),
-  );
+  const worker = await Effect.runPromise(bundleAppShellServiceWorker());
   let version = 1;
   let losesRequest = (_path: string) => false;
   const lostPaths: string[] = [];

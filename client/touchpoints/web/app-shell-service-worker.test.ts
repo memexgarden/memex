@@ -1,5 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
-import workerSource from "./app-shell-service-worker.js?raw";
+import { Effect } from "effect";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { bundleAppShellServiceWorker } from "../../build-config/web/app-shell-service-worker";
+
+let workerSource = "";
+
+beforeAll(async () => {
+  workerSource = await Effect.runPromise(bundleAppShellServiceWorker());
+});
 
 const ORIGIN = "https://memex.example";
 const RUNTIME_CONFIG_CACHE = "memex-app-runtime-config-v1";
@@ -79,7 +86,7 @@ function sameOriginResponse(
 }
 
 function loadWorker(
-  fetchImpl: () => Promise<Response>,
+  fetchImpl: (request: Request, init?: RequestInit) => Promise<Response>,
   cacheStorage = new FakeCacheStorage(),
 ) {
   const listeners = new Map<string, FetchListener>();
@@ -100,8 +107,12 @@ function loadWorker(
     fetchMock,
   );
 
-  const dispatchFetch = (url: string, mode?: "navigate") => {
-    const request = new Request(url);
+  const dispatchFetch = (
+    url: string,
+    mode?: "navigate",
+    init?: RequestInit,
+  ) => {
+    const request = new Request(url, init);
     // Only a browser can make a navigation request.
     if (mode) Object.defineProperty(request, "mode", { value: mode });
     let response: Promise<Response> | undefined;
@@ -129,6 +140,10 @@ async function cachedBody(cacheStorage: FakeCacheStorage) {
 }
 
 describe("app-shell service worker /runtime-config.js", () => {
+  it("bundles to a standalone classic script with no unresolved imports", () => {
+    expect(workerSource).not.toMatch(/^\s*(?:import|export)\s/m);
+  });
+
   it("fetches past the HTTP cache and caches the config on a cold load", async () => {
     const { cacheStorage, dispatchFetch, fetchMock } = loadWorker(async () =>
       sameOriginResponse("config-1"),
@@ -139,8 +154,39 @@ describe("app-shell service worker /runtime-config.js", () => {
     expect(await (await response)?.text()).toBe("config-1");
     expect(fetchMock).toHaveBeenCalledWith(expect.any(Request), {
       cache: "no-store",
+      signal: expect.any(AbortSignal),
     });
     expect(await cachedBody(cacheStorage)).toBe("config-1");
+  });
+
+  it("propagates request cancellation to the runtime-config fetch signal", async () => {
+    let signalReady: (signal: AbortSignal) => void = () => {};
+    const fetchSignalPromise = new Promise<AbortSignal>((resolve) => {
+      signalReady = resolve;
+    });
+    const { dispatchFetch } = loadWorker((_request, init) => {
+      const forwardedSignal = init?.signal ?? undefined;
+      if (forwardedSignal) signalReady(forwardedSignal);
+      return new Promise<Response>((_resolve, reject) => {
+        forwardedSignal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    });
+
+    const controller = new AbortController();
+    const { response } = dispatchFetch(
+      `${ORIGIN}/runtime-config.js`,
+      undefined,
+      {
+        signal: controller.signal,
+      },
+    );
+    const forwardedSignal = await fetchSignalPromise;
+    expect(forwardedSignal.aborted).toBe(false);
+    controller.abort();
+    expect(forwardedSignal.aborted).toBe(true);
+    await expect(response).rejects.toThrow();
   });
 
   it("serves the cached config at once and refreshes it in the background", async () => {
