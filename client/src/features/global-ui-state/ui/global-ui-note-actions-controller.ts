@@ -17,6 +17,7 @@ import {
   getAnnotationReferenceIds,
   getCachedReferencesForEntity,
   isSelectorReferencedByAnotherCachedEntity,
+  resolveCachedContentEntityByAnyId,
 } from "../utils/content-reference-cache";
 import { trackAccount } from "@/features/core/utils/track-account";
 import { failOnThrow } from "../utils/fail-on-throw";
@@ -200,6 +201,36 @@ export class GlobalUINoteActionsController {
                         ),
                       ]
                     : [];
+                const cachedRelatedIdSet = new Set(cachedRelatedIds);
+                const serverRelatedIdSet = new Set(serverRelatedIds ?? []);
+                // prepareAnnotationSave also links each highlight's page on the
+                // server, while the optimistic note cache lists only the highlight.
+                const pageIdsOfCachedHighlights = new Set(
+                  cachedRelatedIds.flatMap((id) => {
+                    const entity = resolveCachedContentEntityByAnyId(
+                      this.state,
+                      id,
+                    );
+                    if (entity?.type !== "selector") return [];
+                    const page = resolveCachedContentEntityByAnyId(
+                      this.state,
+                      entity.target_id,
+                    );
+                    if (page) return page.type !== "selector" ? [page.id] : [];
+                    return typeof entity.target_id === "string" &&
+                      entity.target_id.length > 0
+                      ? [entity.target_id]
+                      : [];
+                  }),
+                );
+                const relatedIdsMatch =
+                  serverRelatedIds !== undefined &&
+                  cachedRelatedIds.every((id) => serverRelatedIdSet.has(id)) &&
+                  serverRelatedIds.every(
+                    (id) =>
+                      cachedRelatedIdSet.has(id) ||
+                      pageIdsOfCachedHighlights.has(id),
+                  );
                 const revisionMatchesBeforeToggle =
                   previousUpdatedAtIso !== undefined &&
                   (changes.confirmed.updatedAtIso !== undefined
@@ -210,7 +241,6 @@ export class GlobalUINoteActionsController {
                   record !== undefined &&
                   "content" in record &&
                   serverTagIds !== undefined &&
-                  serverRelatedIds !== undefined &&
                   revisionMatchesBeforeToggle &&
                   current?.type === "annotation" &&
                   sameJsonValue(
@@ -218,7 +248,7 @@ export class GlobalUINoteActionsController {
                     current.content ?? null,
                   ) &&
                   sameIdSet(serverTagIds, current.tag_ids) &&
-                  sameIdSet(serverRelatedIds, cachedRelatedIds);
+                  relatedIdsMatch;
                 if (serverMatchesCache && serverUpdatedAt !== undefined) {
                   changes.confirmed = {
                     isPrivate,

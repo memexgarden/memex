@@ -267,6 +267,9 @@ export class GlobalUIAnnotationSaveQueueController {
                   this.draftKey(ownerId, id, entry.savedAt),
                 );
               },
+              onServerRevisionSaved: (revision) => {
+                this.lastSavedRevisions.set(key, revision);
+              },
             }).pipe(failOnThrow, Effect.ensuring(this.finishSave(key))),
           );
           if (Result.isFailure(result)) {

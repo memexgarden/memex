@@ -245,6 +245,7 @@ export function retrySingleUnsavedAnnotationSaveEffect(params: {
   isCurrent: () => boolean;
   releaseEditsBehind: () => Effect.Effect<void>;
   rememberMatched: () => void;
+  onServerRevisionSaved?: (revision: SavedAnnotationRevision) => void;
 }): Effect.Effect<"succeeded" | "skipped" | "conflict", unknown> {
   const { deps, ownerId, entry, isCurrent } = params;
   const id = entry.annotationId;
@@ -359,6 +360,12 @@ export function retrySingleUnsavedAnnotationSaveEffect(params: {
           })
         : undefined;
     yield* deps.removeUnsavedAnnotationSaveEntries(entry);
+    const savedRevision =
+      extractSavedAnnotationRevision(saveContentResult?.entity) ??
+      receiptSavedRevision;
+    if (savedRevision) {
+      params.onServerRevisionSaved?.(savedRevision);
+    }
     if (isCurrent()) {
       applyRetriedNoteSource({
         deps,
@@ -373,11 +380,7 @@ export function retrySingleUnsavedAnnotationSaveEffect(params: {
         saveResult: saveContentResult,
         unsavedReferences: prepared.unsavedReferences,
       });
-      deps.markOptimisticNotePersisted(
-        id,
-        extractSavedAnnotationRevision(saveContentResult?.entity) ??
-          receiptSavedRevision,
-      );
+      deps.markOptimisticNotePersisted(id, savedRevision);
     }
     return "succeeded";
   });
