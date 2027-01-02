@@ -332,11 +332,12 @@ function changeWithManyTests(t: TestContext, count: number) {
   return { x, base };
 }
 
-test("only a large set of client tests goes to GitHub", (t) => {
+test("small selections run locally unless the host needs GitHub", (t) => {
   for (const count of [REMOTE_TEST_LIMIT, REMOTE_TEST_LIMIT + 1]) {
     const { x, base } = changeWithManyTests(t, count);
-    const planOf = () =>
+    const planOf = (remoteClientTests = false) =>
       planAffectedChecks({
+        remoteClientTests,
         root: x.root,
         base,
         head: "HEAD",
@@ -354,6 +355,7 @@ test("only a large set of client tests goes to GitHub", (t) => {
 
       process.env.MEMEX_LOCAL_CHECKS = "1";
       t.after(() => delete process.env.MEMEX_LOCAL_CHECKS);
+      assert.equal(planOf(true).remoteStep, undefined);
       const onlyLocal = planOf();
       assert.equal(onlyLocal.remoteStep, undefined);
       assert.ok(
@@ -365,6 +367,9 @@ test("only a large set of client tests goes to GitHub", (t) => {
     } else {
       assert.deepEqual(local, [`test:client (${count})`]);
       assert.equal(plan.remoteStep, undefined);
+      const remote = planOf(true).remoteStep;
+      assert.equal(remote?.testFiles.length, count);
+      assert.deepEqual(remote?.fallback?.testFiles, remote?.testFiles);
     }
   }
 });
