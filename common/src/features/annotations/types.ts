@@ -243,9 +243,8 @@ export function formatPreservedLocalDraftText(content: unknown): string {
   }).trim();
   const urls: string[] = [];
   collectLinkUrls(content, urls);
-  const uniqueUrls = [...new Set(urls)].filter(
-    (url) => !plainText.includes(url),
-  );
+  const plainTokens = new Set(plainText.split(/\s+/).filter(Boolean));
+  const uniqueUrls = [...new Set(urls)].filter((url) => !plainTokens.has(url));
   if (uniqueUrls.length === 0) return plainText;
   return plainText
     ? `${plainText}\n${uniqueUrls.join("\n")}`

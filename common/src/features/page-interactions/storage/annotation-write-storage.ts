@@ -12,9 +12,17 @@ import {
 } from "./library-entry-lookup-storage";
 
 export type SetAnnotationPrivateResult = {
+  previousUpdatedAtIso?: string;
   updatedAtIso?: string;
   content?: unknown;
+  tagIds?: string[];
+  relatedContentIds?: string[];
 };
+
+const toStringList = (value: unknown): string[] | undefined =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : undefined;
 
 export function setAnnotationPrivate(
   db: CommonDataClient,
@@ -50,10 +58,18 @@ export function setAnnotationPrivate(
       }
       if (data && typeof data === "object" && !Array.isArray(data)) {
         const record = data as Record<string, unknown>;
+        const previousUpdatedAtIso = parseUpdatedAtIso(
+          record.previous_updated_at_iso,
+        );
         const updatedAtIso = parseUpdatedAtIso(record.updated_at_iso);
+        const tagIds = toStringList(record.tag_ids);
+        const relatedContentIds = toStringList(record.related_content_ids);
         return {
+          ...(previousUpdatedAtIso ? { previousUpdatedAtIso } : {}),
           ...(updatedAtIso ? { updatedAtIso } : {}),
           ...("content" in record ? { content: record.content } : {}),
+          ...(tagIds ? { tagIds } : {}),
+          ...(relatedContentIds ? { relatedContentIds } : {}),
         };
       }
       return undefined;

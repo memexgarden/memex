@@ -15,6 +15,7 @@ import { emitErrorToContentScript } from "@/features/core/live/content-script/ev
 import type { ExtUIEvent } from "@/features/core/live/ui/types";
 import {
   getAnnotationReferenceIds,
+  getCachedReferencesForEntity,
   isSelectorReferencedByAnotherCachedEntity,
 } from "../utils/content-reference-cache";
 import { trackAccount } from "@/features/core/utils/track-account";
@@ -140,11 +141,17 @@ export class GlobalUINoteActionsController {
                 const record =
                   result && typeof result === "object"
                     ? (result as {
+                        previousUpdatedAtIso?: unknown;
                         updatedAt?: unknown;
                         updatedAtIso?: unknown;
                         content?: unknown;
+                        tagIds?: unknown;
+                        relatedContentIds?: unknown;
                       })
                     : undefined;
+                const previousUpdatedAtIso = parseUpdatedAtIso(
+                  record?.previousUpdatedAtIso,
+                );
                 const serverUpdatedAtIso = parseUpdatedAtIso(
                   record?.updatedAtIso,
                 );
@@ -155,16 +162,64 @@ export class GlobalUINoteActionsController {
                     : serverUpdatedAtIso
                       ? Date.parse(serverUpdatedAtIso)
                       : undefined;
+                const serverTagIds = Array.isArray(record?.tagIds)
+                  ? record.tagIds.filter(
+                      (id): id is string => typeof id === "string",
+                    )
+                  : undefined;
+                const serverRelatedIds = Array.isArray(
+                  record?.relatedContentIds,
+                )
+                  ? record.relatedContentIds.filter(
+                      (id): id is string => typeof id === "string",
+                    )
+                  : undefined;
                 const current = this.state.contentEntities[noteId];
-                const contentMatchesServer =
+                const sameIdSet = (
+                  left: readonly string[] | undefined,
+                  right: readonly string[] | undefined,
+                ): boolean => {
+                  const a = new Set(left ?? []);
+                  const b = new Set(right ?? []);
+                  return a.size === b.size && [...a].every((id) => b.has(id));
+                };
+                const cachedRelatedIds =
+                  current?.type === "annotation"
+                    ? [
+                        ...new Set(
+                          (
+                            getCachedReferencesForEntity(this.state, noteId)
+                              ?.contentEntityIds ?? []
+                          )
+                            .filter(
+                              (ref) =>
+                                ref.type !== "reply" && ref.type !== "quote",
+                            )
+                            .map((ref) => ref.id)
+                            .filter((id) => id !== noteId),
+                        ),
+                      ]
+                    : [];
+                const revisionMatchesBeforeToggle =
+                  previousUpdatedAtIso !== undefined &&
+                  (changes.confirmed.updatedAtIso !== undefined
+                    ? previousUpdatedAtIso === changes.confirmed.updatedAtIso
+                    : Date.parse(previousUpdatedAtIso) ===
+                      changes.confirmed.updatedAt);
+                const serverMatchesCache =
                   record !== undefined &&
                   "content" in record &&
+                  serverTagIds !== undefined &&
+                  serverRelatedIds !== undefined &&
+                  revisionMatchesBeforeToggle &&
                   current?.type === "annotation" &&
                   sameJsonValue(
                     record.content ?? null,
                     current.content ?? null,
-                  );
-                if (contentMatchesServer && serverUpdatedAt !== undefined) {
+                  ) &&
+                  sameIdSet(serverTagIds, current.tag_ids) &&
+                  sameIdSet(serverRelatedIds, cachedRelatedIds);
+                if (serverMatchesCache && serverUpdatedAt !== undefined) {
                   changes.confirmed = {
                     isPrivate,
                     updatedAt: serverUpdatedAt,
@@ -181,11 +236,11 @@ export class GlobalUINoteActionsController {
                   current?.type === "annotation" &&
                   current.updated_at === changedAt
                 ) {
-                  if (contentMatchesServer && serverUpdatedAt !== undefined) {
+                  if (serverMatchesCache && serverUpdatedAt !== undefined) {
                     showPrivacy(isPrivate, serverUpdatedAt, serverUpdatedAtIso);
                   } else {
-                    // Server content differs (or was not proven unchanged); keep
-                    // the pre-toggle base revision so editing stale text conflicts.
+                    // Server state differs (or was not proven unchanged); keep
+                    // the pre-toggle base revision so editing stale state conflicts.
                     showPrivacy(
                       isPrivate,
                       changes.confirmed.updatedAt,

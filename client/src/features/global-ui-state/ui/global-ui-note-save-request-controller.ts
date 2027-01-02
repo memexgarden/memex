@@ -136,6 +136,12 @@ export class GlobalUINoteSaveRequestController {
             }
 
             noteId = pregeneratedId;
+            const existingBeforeSave = noteId
+              ? this.state.contentEntities[noteId]
+              : undefined;
+            const hadUnsavedExisting =
+              existingBeforeSave?.type === "annotation" &&
+              existingBeforeSave.unsaved === true;
             draft = captureNoteDraft(this.deps, request, noteId ?? "");
             if (!noteId) {
               noteId = yield* attempt(() =>
@@ -279,6 +285,7 @@ export class GlobalUINoteSaveRequestController {
                   expectedUpdatedAt: getLiveSaveExpectedUpdatedAt(
                     entry,
                     request.resolvedBaseRevision,
+                    { requireAbsentWhenBaseMissing: hadUnsavedExisting },
                   ),
                 },
               ),

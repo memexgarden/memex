@@ -273,35 +273,85 @@ create function public.set_annotation_private(
     set search_path to 'public'
     as $$
 declare
+    v_previous_updated_at timestamp with time zone;
     v_updated_at timestamp with time zone;
+    v_user_id uuid;
     v_content jsonb;
+    v_tag_ids uuid[];
+    v_related_content_ids uuid[];
 begin
-    update public.content_entities
+    update public.content_entities ce
     set
         metadata = case
             when p_is_private then
-                coalesce(metadata, '{}'::jsonb) || jsonb_build_object('private', true)
+                coalesce(ce.metadata, '{}'::jsonb) || jsonb_build_object('private', true)
             else
-                coalesce(metadata, '{}'::jsonb) - 'private'
+                coalesce(ce.metadata, '{}'::jsonb) - 'private'
         end,
         updated_at = now()
-    where id = p_annotation_id
-      and type = 'annotation'
-    returning updated_at, metadata -> 'content' into v_updated_at, v_content;
+    from (
+        select id, updated_at
+        from public.content_entities
+        where id = p_annotation_id
+          and type = 'annotation'
+        for update
+    ) prev
+    where ce.id = prev.id
+    returning prev.updated_at, ce.updated_at, ce.user_id, ce.metadata -> 'content'
+    into v_previous_updated_at, v_updated_at, v_user_id, v_content;
 
     if not found then
         raise exception 'Annotation not found or not writable: %', p_annotation_id
             using errcode = 'P0002';
     end if;
 
+    select coalesce(
+        array_agg(rel.tag_id order by rel.tag_id)
+            filter (where rel.confidence is null or rel.confidence >= 3),
+        '{}'::uuid[]
+    )
+    into v_tag_ids
+    from public.user_content_entity_tags rel
+    where rel.user_id = v_user_id
+      and rel.content_entity_id = p_annotation_id;
+
+    select coalesce(
+        array_agg(distinct rel.target_id order by rel.target_id),
+        '{}'::uuid[]
+    )
+    into v_related_content_ids
+    from public.content_entities_relationships rel
+    join public.content_entities target_ce on target_ce.id = rel.target_id
+    where rel.source_id = p_annotation_id
+      and coalesce(rel.relationship_type::text, 'reference') not in ('reply', 'quote')
+      and (
+          target_ce.type <> 'selector'
+          or coalesce(target_ce.metadata ->> 'selector_type', '') not in (
+              'transcript_chunk',
+              'text_chunk',
+              'title',
+              'summary',
+              'image_description'
+          )
+      );
+
     return jsonb_build_object(
+        'previous_updated_at_iso',
+        to_char(
+            v_previous_updated_at at time zone 'UTC',
+            'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+        ),
         'updated_at_iso',
         to_char(
             v_updated_at at time zone 'UTC',
             'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
         ),
         'content',
-        v_content
+        v_content,
+        'tag_ids',
+        to_jsonb(v_tag_ids),
+        'related_content_ids',
+        to_jsonb(v_related_content_ids)
     );
 end;
 $$;

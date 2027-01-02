@@ -28,12 +28,15 @@ export function getLiveSaveExpectedUpdatedAt(
     "isUpdate" | "baseUpdatedAt" | "baseUpdatedAtIso"
   >,
   resolvedBaseRevision?: SavedAnnotationRevision,
+  options?: { requireAbsentWhenBaseMissing?: boolean },
 ): AnnotationExpectedUpdatedAt | undefined {
   if (!entry.isUpdate) return null;
   const resolved =
     resolvedBaseRevision?.updatedAtIso ?? resolvedBaseRevision?.updatedAt;
   if (resolved !== undefined) return resolved;
-  return entry.baseUpdatedAtIso ?? entry.baseUpdatedAt;
+  const base = entry.baseUpdatedAtIso ?? entry.baseUpdatedAt;
+  if (base !== undefined) return base;
+  return options?.requireAbsentWhenBaseMissing ? null : undefined;
 }
 
 /**
@@ -202,16 +205,18 @@ export function handleStaleAnnotationConflictEffect(params: {
       contentEntities: nextContentEntities,
       preservedLocalNoteDraftsById: nextPreservedDrafts,
     });
-    const message = serverAnnotation
-      ? "This note was updated on another device. Showing the latest version; your local copy is preserved."
-      : serverRead.ok
-        ? "This note was deleted on another device. Your local copy is preserved."
-        : "This note was updated on another device. Could not load the latest version; your local copy is preserved.";
-    deps.emitSharedEvent({
-      type: "showError",
-      errorCategory: "red",
-      message,
-    });
+    if (!sameServerDocument) {
+      const message = serverAnnotation
+        ? "This note was updated on another device. Showing the latest version; your local copy is preserved."
+        : serverRead.ok
+          ? "This note was deleted on another device. Your local copy is preserved."
+          : "This note was updated on another device. Could not load the latest version; your local copy is preserved.";
+      deps.emitSharedEvent({
+        type: "showError",
+        errorCategory: "red",
+        message,
+      });
+    }
     return serverAnnotation != null;
   });
 }

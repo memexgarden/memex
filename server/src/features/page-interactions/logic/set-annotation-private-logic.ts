@@ -81,11 +81,18 @@ export class SetAnnotationPrivateLogic extends Logic<
       const updatedAtIso = updated?.updatedAtIso;
       return {
         success: true,
+        ...(updated?.previousUpdatedAtIso
+          ? { previousUpdatedAtIso: updated.previousUpdatedAtIso }
+          : {}),
         ...(updatedAtIso
           ? { updatedAt: Date.parse(updatedAtIso), updatedAtIso }
           : {}),
         ...(updated && "content" in updated
           ? { content: updated.content }
+          : {}),
+        ...(updated?.tagIds ? { tagIds: updated.tagIds } : {}),
+        ...(updated?.relatedContentIds
+          ? { relatedContentIds: updated.relatedContentIds }
           : {}),
       };
     });

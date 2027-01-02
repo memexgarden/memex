@@ -455,9 +455,12 @@ export interface SetAnnotationPrivateInput {
 
 export interface SetAnnotationPrivateOutput {
   success: true;
+  previousUpdatedAtIso?: string;
   updatedAt?: number;
   updatedAtIso?: string;
   content?: unknown;
+  tagIds?: string[];
+  relatedContentIds?: string[];
 }
 
 export interface PatchContentEntityMetadataInput {
