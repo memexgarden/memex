@@ -106,6 +106,7 @@ services:
     volumes:
       - memex-data:/data
       - memex-backups:/backups
+      # Reviewed: RX-19
       - memex-secrets:/run/memex-secrets:ro
     networks:
       - memex-internal

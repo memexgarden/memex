@@ -61,8 +61,10 @@ The self-hosted release tests the four-container Compose stack (`memex`,
 rehearsal passes, set the repository variable `MEMEX_DOCKER_ENABLED=true`
 to publish images on subsequent stable releases. Give the release workflow
 permission to write packages and make the GHCR packages public for anonymous
-pulls. The publishing jobs verify the live signed archive, build and test
-both architectures, and publish the release version and `latest` tags at:
+pulls. The candidate workflow (`release-native.yml`) builds, smoke-tests,
+pushes both architectures, and signs their multi-arch digests into the release
+manifest before `release-docker.yml` promotes the verified candidate tags to
+the release version and `latest` at:
 
 - `ghcr.io/<owner>/memex`
 - `ghcr.io/<owner>/memex-postgres`
@@ -144,7 +146,7 @@ pin the previous `MEMEX_IMAGE` in `.env`, restore the encrypted backup recorded
 before the update with a one-off container:
 
 ```sh
-docker compose run --rm memex node client/touchpoints/self-hosting/ops/runner.mjs restore <backup-id>
+docker compose run --rm --entrypoint node memex client/touchpoints/self-hosting/ops/runner.mjs restore <backup-id>
 ```
 
 Then start the stack again with `docker compose up -d --wait`.

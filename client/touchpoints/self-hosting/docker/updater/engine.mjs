@@ -550,7 +550,7 @@ export function createUpdaterEngine({
       const recovery = rolledBack
         ? "The previous memex container was restored automatically. Review container logs before retrying."
         : migrationsStarted
-          ? `Migrations may have started. Do not downgrade memex without restoring backup ${backupId ?? "from /backups"}. Pin the previous MEMEX_IMAGE in .env, restore the backup with docker compose run --rm memex node client/touchpoints/self-hosting/ops/runner.mjs restore ${backupId ?? "<backup-id>"}, then run docker compose up -d --wait.`
+          ? `Migrations may have started. Do not downgrade memex without restoring backup ${backupId ?? "from /backups"}. Run docker compose stop memex, pin the previous MEMEX_IMAGE in .env, restore the backup with docker compose run --rm --entrypoint node memex client/touchpoints/self-hosting/ops/runner.mjs restore ${backupId ?? "<backup-id>"}, then run docker compose up -d --wait.`
           : "No database migration ran. Check docker compose logs updater and retry the update.";
       log(
         `Update failed (${rolledBack ? "rolled back" : "stopped"}): ${safeMessage}`,

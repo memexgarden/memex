@@ -186,8 +186,15 @@ jobs:
           if-no-files-found: error
 
   publish-native:
-    needs: [plan, self-hosted, sign-docker-manifest]
-    if: ${{ !cancelled() && needs.self-hosted.result == 'success' && (needs.sign-docker-manifest.result == 'success' || needs.sign-docker-manifest.result == 'skipped') }}
+    needs: [plan, self-hosted, docker-candidate, sign-docker-manifest]
+    if: >-
+      ${{ !cancelled() && needs.self-hosted.result == 'success' &&
+          ((vars.MEMEX_DOCKER_ENABLED == 'true' &&
+            needs.docker-candidate.result == 'success' &&
+            needs.sign-docker-manifest.result == 'success') ||
+           (vars.MEMEX_DOCKER_ENABLED != 'true' &&
+            needs.docker-candidate.result == 'skipped' &&
+            needs.sign-docker-manifest.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

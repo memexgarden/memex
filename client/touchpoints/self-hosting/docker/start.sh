@@ -8,7 +8,7 @@ case "${MEMEX_DOCKER_INGRESS:-}" in
     *) echo "Set MEMEX_DOCKER_INGRESS to proxy or direct" >&2; exit 64 ;;
 esac
 
-# Load read-only shared container secrets when mounted by Compose.
+# Reviewed: RX-19
 secrets_dir="${MEMEX_SECRETS_DIR:-/run/memex-secrets}"
 if [[ -z "${POSTGRES_PASSWORD:-}" && -r "$secrets_dir/postgres-password" ]]; then
     POSTGRES_PASSWORD=$(tr -d '\r\n' < "$secrets_dir/postgres-password")

@@ -13,6 +13,13 @@ import { ensureContainerSecrets } from "./secrets.mjs";
 
 const MAX_BODY_BYTES = 16 * 1024;
 
+class StartupError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "StartupError";
+  }
+}
+
 function tokenMatches(headerValue, expectedToken) {
   if (typeof headerValue !== "string" || !headerValue.startsWith("Bearer ")) {
     return false;
@@ -134,24 +141,22 @@ export async function resolveProjectIdentity(
     const labelProject =
       self?.Config?.Labels?.["com.docker.compose.project"]?.trim() || "";
     if (explicitProject && labelProject && explicitProject !== labelProject) {
-      throw new Error(
+      throw new StartupError(
         "MEMEX_COMPOSE_PROJECT does not match the updater container project label",
       );
     }
     const projectName = explicitProject || labelProject;
     if (!projectName) {
-      throw new Error("Updater container is missing a Compose project label");
+      throw new StartupError(
+        "Updater container is missing a Compose project label",
+      );
     }
     return {
       selfContainerId: self.Id,
       projectName,
     };
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes("does not match") ||
-        error.message.includes("missing a Compose project label"))
-    ) {
+    if (error instanceof StartupError) {
       throw error;
     }
     if (explicitProject) {
@@ -160,7 +165,7 @@ export async function resolveProjectIdentity(
         projectName: explicitProject,
       };
     }
-    throw new Error(
+    throw new StartupError(
       "Could not verify the updater Compose project identity from Docker or MEMEX_COMPOSE_PROJECT",
     );
   }
@@ -211,9 +216,11 @@ async function main() {
 
 if (import.meta.main) {
   main().catch((error) => {
-    process.stderr.write(
-      `[memex-updater] Startup failed: ${error instanceof Error ? error.name : "error"}\n`,
-    );
+    const safeMessage =
+      error instanceof StartupError || error instanceof ManifestError
+        ? error.message
+        : "Unexpected updater startup error";
+    process.stderr.write(`[memex-updater] Startup failed: ${safeMessage}\n`);
     process.exitCode = 1;
   });
 }

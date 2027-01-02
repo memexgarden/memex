@@ -58,11 +58,7 @@ export function isSettingExternal(
   return setting.restartServices.every((service) => externalSet.has(service));
 }
 
-const DOCKER_ENV_EXTERNAL_SETTING_IDS = new Set([
-  "pgSharedBuffersMb",
-  "pgEffectiveCacheSizeMb",
-  "qdrantMemoryLimitMb",
-]);
+const DOCKER_ENV_EXTERNAL_SETTING_IDS = new Set(["postgres.sharedBuffersMb"]);
 
 export function formatSettingRestartText(
   setting: MemexPerformanceSettingDefinition,

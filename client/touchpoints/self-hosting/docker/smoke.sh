@@ -57,7 +57,6 @@ done
 updater_cid=$(compose ps -q updater)
 docker inspect "$updater_cid" --format '{{json .Mounts}}' | grep -Fq 'docker.sock'
 
-# Verify external Qdrant refuses unauthenticated requests and accepts the auto-generated API key.
 inside sh -ec 'code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://qdrant:6333/collections); test "$code" = 401 || test "$code" = 403'
 inside sh -ec 'curl -fsS --max-time 10 -H "api-key: $(cat /run/memex-secrets/qdrant-api-key)" http://qdrant:6333/collections >/dev/null'
 
