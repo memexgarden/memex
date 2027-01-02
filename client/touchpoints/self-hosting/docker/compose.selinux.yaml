@@ -1,0 +1,23 @@
+# Overlay for Podman or SELinux-enforcing Linux hosts (Fedora, RHEL, Rocky).
+# Add COMPOSE_FILE=compose.yaml:compose.selinux.yaml to .env.
+services:
+  updater:
+    security_opt:
+      - label=disable
+    volumes: !override
+      - ${MEMEX_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - memex-secrets:/run/memex-secrets:z
+      - memex-updater:/var/lib/memex-updater:Z
+  postgres:
+    volumes: !override
+      - memex-postgres:/var/lib/postgresql/data:Z
+      - memex-secrets:/run/memex-secrets:ro,z
+  qdrant:
+    volumes: !override
+      - memex-qdrant:/qdrant/storage:Z
+      - memex-secrets:/run/memex-secrets:ro,z
+  memex:
+    volumes: !override
+      - memex-data:/data:Z
+      - memex-backups:/backups:Z
+      - memex-secrets:/run/memex-secrets:ro,z

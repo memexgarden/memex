@@ -1,0 +1,149 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import {
+  readUpdaterTrust,
+  selectSignedDockerRelease,
+  validateUpdateRequestBody,
+} from "../../../../../client/touchpoints/self-hosting/docker/updater/manifest.mjs";
+import { ensureContainerSecrets } from "../../../../../client/touchpoints/self-hosting/docker/updater/secrets.mjs";
+import { runSelfUpgrade } from "../../../../../client/touchpoints/self-hosting/docker/updater/self-upgrade.mjs";
+import { createUpdaterServer } from "../../../../../client/touchpoints/self-hosting/docker/updater/server.mjs";
+import {
+  DIGEST_B,
+  DIGEST_PG,
+  DIGEST_QD,
+  DIGEST_UP_NEW,
+  DIGEST_UP_OLD,
+  createFakeDocker,
+  createTrustFixture,
+  makeRelease,
+} from "./test-docker-updater";
+
+it("rejects untrusted signatures, arbitrary request fields, and unpinned image tags", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-trust-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const { publicKeyPem, signManifest } = createTrustFixture();
+  await writeFile(path.join(dir, "release-public-key.pem"), publicKeyPem);
+  const trust = readUpdaterTrust(dir, {
+    MEMEX_RELEASE_KEY_ID: "test-key",
+    MEMEX_SCHEMA_VERSION: "1",
+    MEMEX_RELEASE_MANIFEST_URL: "https://memex.garden/self-hosted-stable.json",
+  });
+
+  expect(() =>
+    validateUpdateRequestBody(
+      { operation: "update", image: "evil/image:latest" },
+      "inst-1",
+    ),
+  ).toThrow(/Unsupported field/);
+
+  const badSig = signManifest({
+    schemaVersion: 1,
+    channel: "stable",
+    generatedAt: "2027-01-02T00:00:00.000Z",
+    releases: [makeRelease({ version: "1.1.0" })],
+  });
+  badSig.signature = Buffer.from("forged").toString("base64url");
+  expect(() =>
+    selectSignedDockerRelease({
+      document: badSig,
+      trust,
+      currentVersion: "1.0.0",
+    }),
+  ).toThrow(/Invalid release manifest signature/);
+
+  const untrustedRepo = signManifest({
+    schemaVersion: 1,
+    channel: "stable",
+    generatedAt: "2027-01-02T00:00:00.000Z",
+    releases: [
+      {
+        ...makeRelease({ version: "1.1.0" }),
+        docker: {
+          images: {
+            memex: `evil.example/memex@sha256:${DIGEST_B}`,
+            postgres: `ghcr.io/memexgarden/memex-postgres@sha256:${DIGEST_PG}`,
+            qdrant: `qdrant/qdrant@sha256:${DIGEST_QD}`,
+            updater: `ghcr.io/memexgarden/memex-updater@sha256:${DIGEST_UP_OLD}`,
+          },
+        },
+      },
+    ],
+  });
+  expect(() =>
+    selectSignedDockerRelease({
+      document: untrustedRepo,
+      trust,
+      currentVersion: "1.0.0",
+    }),
+  ).toThrow(/not trusted/);
+});
+
+it("generates shared first-run container secrets once and preserves them across restarts", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-secrets-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+
+  const first = await ensureContainerSecrets({ secretsDir: dir, env: {} });
+  const second = await ensureContainerSecrets({ secretsDir: dir, env: {} });
+
+  expect(second).toEqual(first);
+  const qdrantYaml = await readFile(
+    path.join(dir, "qdrant-config.yaml"),
+    "utf8",
+  );
+  expect(qdrantYaml).toContain(first.qdrantApiKey);
+});
+
+it("authenticates HTTP status and update requests and replaces the updater via self-upgrade", async () => {
+  const docker = createFakeDocker();
+  const targetUpdater = `ghcr.io/memexgarden/memex-updater@sha256:${DIGEST_UP_NEW}`;
+  await runSelfUpgrade({
+    docker,
+    targetContainerId: docker.updaterId,
+    targetImage: targetUpdater,
+    delayMs: 0,
+  });
+  expect(
+    docker.actions.some((entry) =>
+      entry.includes(`create:memex-updater-1:${targetUpdater}`),
+    ),
+  ).toBe(true);
+
+  const server = createUpdaterServer({
+    token: "secret-token",
+    expectedInstanceId: "inst-1",
+    engine: {
+      isRunning: () => false,
+      getStatus: async () => ({ state: "idle" }),
+      startUpdate: () => ({ started: true, promise: Promise.resolve() }),
+    },
+  });
+  onTestFinished(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  expect((await fetch(`${baseUrl}/healthz`)).status).toBe(200);
+  expect((await fetch(`${baseUrl}/status`)).status).toBe(401);
+  const okStatus = await fetch(`${baseUrl}/status`, {
+    headers: { authorization: "Bearer secret-token" },
+  });
+  expect(okStatus.status).toBe(200);
+  const rejected = await fetch(`${baseUrl}/update`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer secret-token",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      operation: "update",
+      instanceId: "inst-1",
+      image: "evil/image:latest",
+    }),
+  });
+  expect(rejected.status).toBe(400);
+});

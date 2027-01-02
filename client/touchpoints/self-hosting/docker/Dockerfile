@@ -8,13 +8,16 @@ ENV MEMEX_LAUNCHER_MODE=self-hosted \
 RUN install -d -m 0700 -o node -g node /data /backups && \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/pgdg.asc && \
     echo 'deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' >/etc/apt/sources.list.d/pgdg.list && \
-    sed -i "s|http://deb.debian.org|https://deb.debian.org|g" /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y --no-install-recommends 'pgbackrest=2.60.1-1.pgdg*' && \
+    sed -i "s|http://deb.debian.org|https://deb.debian.org|g" /etc/apt/sources.list.d/debian.sources && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends postgresql-client-17 && \
     rm -rf /var/lib/apt/lists/*
 
 FROM base AS programs
 COPY --from=release server/launcher server/launcher
 COPY --from=release server/database/local.config.json server/database/local.config.json
-RUN node server/launcher/cli.mjs install all --skip-node-deps
+# Postgres and Qdrant run in sibling Compose containers.
+RUN node server/launcher/cli.mjs install realtime postgrest caddy versitygw ffmpeg muse --skip-node-deps
 
 FROM base
 COPY --from=release . .
