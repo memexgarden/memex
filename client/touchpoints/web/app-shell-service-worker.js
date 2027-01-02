@@ -405,7 +405,14 @@ class AppShellBackground {
       const fetchAndCache = (awaitCacheWrite) =>
         Effect.gen({ self: this }, function* () {
           const response = yield* Effect.tryPromise({
-            try: () => this.network.fetch(request, { cache: "no-store" }),
+            try: (signal) =>
+              this.network.fetch(request, {
+                cache: "no-store",
+                signal:
+                  request.signal && typeof AbortSignal.any === "function"
+                    ? AbortSignal.any([request.signal, signal])
+                    : signal,
+              }),
             catch: (error) => error,
           });
           const contentType = response.headers.get("Content-Type") ?? "";

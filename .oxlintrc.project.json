@@ -105,6 +105,7 @@
           "client/touchpoints/self-hosting/ops/runner.mjs",
           "client/touchpoints/self-hosting/setup/configure.mjs",
           "client/touchpoints/web/app-shell-cache.ts",
+          "client/touchpoints/web/app-shell-service-worker.js",
           "client/touchpoints/web/dashboard-boot.ts",
           "server/launcher/activator.mjs",
           "server/launcher/bench-machine.mjs",
@@ -128,9 +129,12 @@
           "server/services/railway/storage-gateway/server.mjs",
           "server/src/features/media-transcription/workers/boundary-effect.mjs",
           // Command-line scripts and test support.
+          "client/build-config/web/post-build.ts",
           "scripts/build-tools/build-self-hosted-runtime.mjs",
           "scripts/build-tools/build-self-hosting-bundle.mjs",
+          "scripts/build-tools/bundle-migration-runner.mjs",
           "scripts/deploy/release/chrome-web-store.mjs",
+          "server/scripts/database/migrate.mjs",
           "server/src/features/mcp-server/utils/mcp-tools-test-harness.ts",
           "testing/e2e/scripts/backend-namespace.mjs"
         ]

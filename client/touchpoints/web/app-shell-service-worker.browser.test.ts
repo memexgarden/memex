@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chromium } from "playwright";
@@ -17,7 +18,7 @@ const pageHtml = (version: number) => {
 
 /** The real worker in a browser, on a server that deploys versions of the page. */
 async function openSavedPages(onTestFinished: TestContext["onTestFinished"]) {
-  const worker = await bundleAppShellServiceWorker();
+  const worker = await Effect.runPromise(bundleAppShellServiceWorker());
   let version = 1;
   let losesRequest = (_path: string) => false;
   const lostPaths: string[] = [];

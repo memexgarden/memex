@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import {
   copyFile,
   mkdir,
@@ -148,10 +149,12 @@ export async function runWebPostBuild(ctx: BuildContext) {
     resolve(outDir, "mobile-dashboard-offline-runtime.js"),
     mobileOfflineRuntime.join("\n"),
   );
-  await writeBundledAppShellServiceWorker({
-    outDir,
-    minify: ctx.mode === "production",
-  });
+  await Effect.runPromise(
+    writeBundledAppShellServiceWorker({
+      outDir,
+      minify: ctx.mode === "production",
+    }),
+  );
 
   for (const sourceDir of sharedPublicFilesSourceDirs) {
     await copyDirectoryContentsIfPresent(sourceDir, publicFilesOutDir);

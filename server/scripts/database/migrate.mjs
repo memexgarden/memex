@@ -120,24 +120,39 @@ const queryEffect = (client, text, values) =>
     catch: (error) => error,
   });
 
-const applyMigrationEffect = Effect.fnUntraced(function* (client, migration) {
-  const canUseTransaction = !nonTransactionalStatement.test(migration.sql);
-  if (canUseTransaction) yield* queryEffect(client, "begin");
-  const apply = Effect.gen(function* () {
+async function applyMigrationTransaction(client, migration) {
+  await client.query("begin");
+  try {
     for (const query of migrationQueries(migration.sql)) {
-      yield* queryEffect(client, query);
+      await client.query(query);
     }
-    yield* queryEffect(
-      client,
+    await client.query(
       `insert into memex_migrations.ledger (filename, sha256)
              values ($1, $2)`,
       [migration.filename, migration.sha256],
     );
-    if (canUseTransaction) yield* queryEffect(client, "commit");
-  });
-  if (!canUseTransaction) return yield* apply;
-  return yield* apply.pipe(
-    Effect.onError(() => Effect.ignore(queryEffect(client, "rollback"))),
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  }
+}
+
+const applyMigrationEffect = Effect.fnUntraced(function* (client, migration) {
+  if (!nonTransactionalStatement.test(migration.sql)) {
+    return yield* Effect.tryPromise({
+      try: () => applyMigrationTransaction(client, migration),
+      catch: (error) => error,
+    });
+  }
+  for (const query of migrationQueries(migration.sql)) {
+    yield* queryEffect(client, query);
+  }
+  yield* queryEffect(
+    client,
+    `insert into memex_migrations.ledger (filename, sha256)
+           values ($1, $2)`,
+    [migration.filename, migration.sha256],
   );
 });
 

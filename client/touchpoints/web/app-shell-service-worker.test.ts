@@ -1,10 +1,11 @@
+import { Effect } from "effect";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { bundleAppShellServiceWorker } from "../../build-config/web/app-shell-service-worker";
 
 let workerSource = "";
 
 beforeAll(async () => {
-  workerSource = await bundleAppShellServiceWorker();
+  workerSource = await Effect.runPromise(bundleAppShellServiceWorker());
 });
 
 const ORIGIN = "https://memex.example";
@@ -149,6 +150,7 @@ describe("app-shell service worker /runtime-config.js", () => {
     expect(await (await response)?.text()).toBe("config-1");
     expect(fetchMock).toHaveBeenCalledWith(expect.any(Request), {
       cache: "no-store",
+      signal: expect.any(AbortSignal),
     });
     expect(await cachedBody(cacheStorage)).toBe("config-1");
   });
