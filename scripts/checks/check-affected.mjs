@@ -438,6 +438,8 @@ async function runCli() {
     MEMEX_FULL_CHECK_CONFIRMED: "1",
     DEV_LOCAL_WORKERS: String(cap),
   };
+  // Test fixtures run independent checks in their own repositories.
+  delete env.MEMEX_REMOTE_CLIENT_TESTS;
   limitCheckWorkers(env);
   const useRipsaw = ripsawPath(process.env) !== undefined;
   const eventsDir = attachUnitEventFiles(root, [
