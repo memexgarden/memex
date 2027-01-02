@@ -6,11 +6,11 @@
   "mobileApp": {
     "android": {
       "version": "2026.12.011",
-      "versionCode": 1000
+      "versionCode": 2000
     },
     "ios": {
       "version": "2026.12.010",
-      "buildNumber": "1000"
+      "buildNumber": "2000"
     }
   },
   "claudePlugin": {
