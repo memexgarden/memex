@@ -3,7 +3,7 @@ import test from "node:test";
 import { autoMerge } from "./auto-merge.ts";
 
 // Public PR #672 at readiness. Vary only the event and queue conditions.
-const repository = { full_name: "memexgarden/memex-v2-preview" };
+const repository = { full_name: "memexgarden/memex" };
 const pull = {
   number: 672,
   title: "Keep X attachments separate from tweet text across social providers",
@@ -57,7 +57,7 @@ test("drafts, forks and authors outside the exact allowlist make no API calls", 
         ...pull,
         head: {
           ...pull.head,
-          repo: { full_name: pull.user.login + "/memex-v2-preview" },
+          repo: { full_name: pull.user.login + "/memex" },
         },
       },
     },
@@ -99,7 +99,7 @@ test("the queue request matches the ready commit even if checks are still runnin
         calls.push("read");
         assert.deepEqual(variables, {
           owner: "memexgarden",
-          name: "memex-v2-preview",
+          name: "memex",
           number: pull.number,
         });
         return { repository: { pullRequest: ready } };

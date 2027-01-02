@@ -12,13 +12,13 @@ import {
 test("builds GitHub Deployments REST API requests with expected paths, headers and payloads", () => {
   const listReq = buildListDeploymentsRequest({
     owner: "memexgarden",
-    repo: "memex-v2-preview",
+    repo: "memex",
     targetId: "mobile-native-ios",
     token: "tok-1",
   });
   assert.equal(
     listReq.url,
-    "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments?environment=release%2Fmobile-native-ios&per_page=20&page=1",
+    "https://api.github.com/repos/memexgarden/memex/deployments?environment=release%2Fmobile-native-ios&per_page=20&page=1",
   );
   assert.equal(listReq.init.method, "GET");
   assert.equal(listReq.init.headers.Authorization, "Bearer tok-1");
@@ -26,18 +26,18 @@ test("builds GitHub Deployments REST API requests with expected paths, headers a
 
   const statusListReq = buildListDeploymentStatusesRequest({
     owner: "memexgarden",
-    repo: "memex-v2-preview",
+    repo: "memex",
     deploymentId: 42,
     token: "tok-1",
   });
   assert.equal(
     statusListReq.url,
-    "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments/42/statuses?per_page=10",
+    "https://api.github.com/repos/memexgarden/memex/deployments/42/statuses?per_page=10",
   );
 
   const createReq = buildCreateDeploymentRequest({
     owner: "memexgarden",
-    repo: "memex-v2-preview",
+    repo: "memex",
     targetId: "sdk",
     hash: "abc123",
     sha: "deadbeef1234",
@@ -45,7 +45,7 @@ test("builds GitHub Deployments REST API requests with expected paths, headers a
   });
   assert.equal(
     createReq.url,
-    "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments",
+    "https://api.github.com/repos/memexgarden/memex/deployments",
   );
   assert.equal(createReq.init.method, "POST");
   assert.deepEqual(JSON.parse(createReq.init.body), {
@@ -61,23 +61,23 @@ test("builds GitHub Deployments REST API requests with expected paths, headers a
 
   const createStatusReq = buildCreateDeploymentStatusRequest({
     owner: "memexgarden",
-    repo: "memex-v2-preview",
+    repo: "memex",
     deploymentId: 99,
     targetId: "sdk",
     hash: "abc123def456",
     token: "tok-2",
-    logUrl: "https://github.com/memexgarden/memex-v2-preview/actions/runs/7",
+    logUrl: "https://github.com/memexgarden/memex/actions/runs/7",
   });
   assert.equal(
     createStatusReq.url,
-    "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments/99/statuses",
+    "https://api.github.com/repos/memexgarden/memex/deployments/99/statuses",
   );
   assert.deepEqual(JSON.parse(createStatusReq.init.body), {
     state: "success",
     environment: "release/sdk",
     auto_inactive: true,
     description: "Released sdk (abc123def456)",
-    log_url: "https://github.com/memexgarden/memex-v2-preview/actions/runs/7",
+    log_url: "https://github.com/memexgarden/memex/actions/runs/7",
   });
 });
 
@@ -87,7 +87,7 @@ test("readLedger returns latest success deployment, skips failures, and follows 
     { status?: number; body: unknown; link?: string }
   >([
     [
-      "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments?environment=release%2Fsdk&per_page=20&page=1",
+      "https://api.github.com/repos/memexgarden/memex/deployments?environment=release%2Fsdk&per_page=20&page=1",
       {
         body: [
           {
@@ -96,15 +96,15 @@ test("readLedger returns latest success deployment, skips failures, and follows 
             payload: { hash: "h-fail", sha: "sha-failed" },
           },
         ],
-        link: '<https://api.github.com/repos/memexgarden/memex-v2-preview/deployments?environment=release%2Fsdk&per_page=20&page=2>; rel="next"',
+        link: '<https://api.github.com/repos/memexgarden/memex/deployments?environment=release%2Fsdk&per_page=20&page=2>; rel="next"',
       },
     ],
     [
-      "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments/20/statuses?per_page=10",
+      "https://api.github.com/repos/memexgarden/memex/deployments/20/statuses?per_page=10",
       { body: [{ state: "failure" }] },
     ],
     [
-      "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments?environment=release%2Fsdk&per_page=20&page=2",
+      "https://api.github.com/repos/memexgarden/memex/deployments?environment=release%2Fsdk&per_page=20&page=2",
       {
         body: [
           {
@@ -116,11 +116,11 @@ test("readLedger returns latest success deployment, skips failures, and follows 
       },
     ],
     [
-      "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments/10/statuses?per_page=10",
+      "https://api.github.com/repos/memexgarden/memex/deployments/10/statuses?per_page=10",
       { body: [{ state: "success" }] },
     ],
     [
-      "https://api.github.com/repos/memexgarden/memex-v2-preview/deployments?environment=release%2Fobsidian&per_page=20&page=1",
+      "https://api.github.com/repos/memexgarden/memex/deployments?environment=release%2Fobsidian&per_page=20&page=1",
       { body: [] },
     ],
   ]);
@@ -137,7 +137,7 @@ test("readLedger returns latest success deployment, skips failures, and follows 
   };
 
   const state = await readLedger({
-    repository: "memexgarden/memex-v2-preview",
+    repository: "memexgarden/memex",
     token: "tok",
     targets: ["sdk", "obsidian"],
     fetchImpl,
@@ -173,7 +173,7 @@ test("recordDeployment creates deployment then posts success status", async () =
   };
 
   const result = await recordDeployment({
-    repository: "memexgarden/memex-v2-preview",
+    repository: "memexgarden/memex",
     token: "tok",
     targetId: "web",
     hash: "web-hash-1",
@@ -199,7 +199,7 @@ test("rejects unknown target, bad repository, and missing token", async () => {
     () =>
       buildListDeploymentsRequest({
         owner: "memexgarden",
-        repo: "memex-v2-preview",
+        repo: "memex",
         targetId: "bogus",
         token: "tok",
       }),
@@ -218,7 +218,7 @@ test("rejects unknown target, bad repository, and missing token", async () => {
     () =>
       buildListDeploymentsRequest({
         owner: "memexgarden",
-        repo: "memex-v2-preview",
+        repo: "memex",
         targetId: "sdk",
         token: "",
       }),

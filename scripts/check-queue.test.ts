@@ -12,7 +12,7 @@ import {
 import { localPassBody, pullTextHash } from "./agent-review-local-pass.ts";
 
 // Use the public queue entry for PR #672 and vary the GitHub responses.
-const repo = "memexgarden/memex-v2-preview";
+const repo = "memexgarden/memex";
 const maintainer = "blackforestboi";
 const title =
   "Keep X attachments separate from tweet text across social providers";
