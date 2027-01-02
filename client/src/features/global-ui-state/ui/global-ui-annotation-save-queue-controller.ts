@@ -109,7 +109,8 @@ export class GlobalUIAnnotationSaveQueueController {
   };
 
   private lastSubmittedAt = 0;
-  private activeAnnotationSaveIds = new Set<AnnotationEntity["id"]>();
+  /** The create time links a waiting edit to its outbox row across account changes. */
+  private readonly activeSaves = new Map<string, { createAt?: number }>();
   /** Active saves that no editor waits for. */
   private readonly slowSaves = new Set<string>();
   /** Counts the finished saves, so a slow draft read can see a newer save. */
@@ -185,7 +186,7 @@ export class GlobalUIAnnotationSaveQueueController {
       isEntryActiveOrNewer: (ownerId, annotationId, finishedBeforeRead) => {
         const key = this.key(ownerId, annotationId);
         return (
-          this.activeAnnotationSaveIds.has(key) ||
+          this.activeSaves.has(key) ||
           (this.lastFinishedSaves.get(key) ?? 0) > finishedBeforeRead
         );
       },
@@ -246,11 +247,14 @@ export class GlobalUIAnnotationSaveQueueController {
               this.draftKey(ownerId, id, entry.savedAt),
             ) ||
             (annotationIds && !annotationIds.includes(id)) ||
-            this.activeAnnotationSaveIds.has(this.key(ownerId, id))
+            this.activeSaves.has(this.key(ownerId, id))
           )
             continue;
           const key = this.key(ownerId, id);
-          this.activeAnnotationSaveIds.add(key);
+          this.activeSaves.set(
+            key,
+            entry.isUpdate ? {} : { createAt: entry.savedAt },
+          );
           const result = yield* Effect.result(
             retrySingleUnsavedAnnotationSaveEffect({
               deps: this.deps,
@@ -331,7 +335,7 @@ export class GlobalUIAnnotationSaveQueueController {
     return Effect.gen({ self: this }, function* () {
       const savedRevision = this.lastSavedRevisions.get(id);
       this.lastSavedRevisions.delete(id);
-      this.activeAnnotationSaveIds.delete(id);
+      this.activeSaves.delete(id);
       this.slowSaves.delete(id);
       this.lastFinishedSaves.set(id, ++this.finishedSaves);
       const queued = this.queuedAnnotationSaves[id];
@@ -450,12 +454,12 @@ export class GlobalUIAnnotationSaveQueueController {
         options,
       };
 
-      if (
-        key != null &&
-        pregeneratedId != null &&
-        this.activeAnnotationSaveIds.has(key)
-      ) {
+      if (key != null && pregeneratedId != null && this.activeSaves.has(key)) {
         const draft = captureNoteDraft(this.deps, request, pregeneratedId);
+        const createAt = this.activeSaves.get(key)?.createAt;
+        if (draft.isUpdate && createAt !== undefined) {
+          draft.queuedBehindCreateAt = createAt;
+        }
         this.deps.applyQueuedAnnotationSaveOptimisticState(
           request,
           pregeneratedId,
@@ -483,7 +487,11 @@ export class GlobalUIAnnotationSaveQueueController {
       request.pregeneratedId == null
         ? undefined
         : this.key(request.ownerId, request.pregeneratedId);
-    if (id != null) this.activeAnnotationSaveIds.add(id);
+    if (id != null)
+      this.activeSaves.set(
+        id,
+        request.isUpdate ? {} : { createAt: request.submittedAt },
+      );
     // A step that throws must also end the save, so that the next one starts.
     const write = failOnThrow(
       this.deps.executeSaveNoteToPageRequest(

@@ -21,6 +21,7 @@ export interface PageInteractionsBackgroundDeps extends BackgroundModuleDeps {
       userId: string;
       annotationId: string;
       savedAt: number;
+      createdRevisionIso?: string;
     }): Effect.Effect<void, unknown>;
     setDraftPrivacy(params: {
       userId: string;

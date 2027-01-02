@@ -319,6 +319,30 @@ export class GlobalUIStorage implements GlobalUIStorageInterface {
           );
           if (!change.remove && others.some(isSameNote)) return;
           entries = change.remove ? others : [value.entries[0], ...others];
+          const baseUpdatedAtIso = change.createdRevisionIso;
+          if (change.remove && baseUpdatedAtIso) {
+            // Adopt the create and retire its backup under the same cross-tab lock.
+            const base = {
+              baseUpdatedAtIso,
+              baseUpdatedAt: Date.parse(baseUpdatedAtIso),
+            };
+            entries = entries.map((entry) => {
+              if (
+                !isSameNote(entry) ||
+                entry.queuedBehindCreateAt !== change.savedAt ||
+                entry.matchedServerUpdatedAt !== undefined ||
+                entry.baseUpdatedAt !== undefined ||
+                entry.baseUpdatedAtIso !== undefined
+              )
+                return entry;
+              const { queuedBehindCreateAt: _, ...draft } = entry;
+              return {
+                ...draft,
+                ...base,
+                noteEntity: { ...draft.noteEntity, ...base },
+              };
+            });
+          }
         }
       }
       yield* this.storeDrafts(entries);
