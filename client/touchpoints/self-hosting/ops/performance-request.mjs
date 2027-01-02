@@ -96,21 +96,23 @@ export async function runPerformanceRequest(
     }
   }
 
-  const externalEnv = options.env ?? process.env;
-  const externalSet = new Set(
-    resolveExternalServices({
-      mode: targetMode,
-      env: externalEnv,
-      pgHost: externalEnv.POSTGRES_HOST ?? "127.0.0.1",
-      qdrantUrl: externalEnv.QDRANT_URL ?? "",
-    }).externalServices,
-  );
-  const orderedRestartServices = sortServicesForRestart(
-    rawRestartServices.filter((service) => !externalSet.has(service)),
-  );
   const managedDeployment =
     options.managedDeployment ??
     process.env.MEMEX_MANAGED_DEPLOYMENT === "true";
+  const externalEnv = options.env ?? process.env;
+  const externalSet = managedDeployment
+    ? new Set()
+    : new Set(
+        resolveExternalServices({
+          mode: targetMode,
+          env: externalEnv,
+          pgHost: externalEnv.POSTGRES_HOST ?? "127.0.0.1",
+          qdrantUrl: externalEnv.QDRANT_URL ?? "",
+        }).externalServices,
+      );
+  const orderedRestartServices = sortServicesForRestart(
+    rawRestartServices.filter((service) => !externalSet.has(service)),
+  );
 
   if (managedDeployment) {
     if (orderedRestartServices.length > 0) {

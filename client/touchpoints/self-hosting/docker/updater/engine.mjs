@@ -207,6 +207,15 @@ export function createUpdaterEngine({
           recovery: null,
         });
       }
+      return save({
+        state: "failed",
+        phase: "updater_self_upgrade_failed",
+        failedAt: new Date().toISOString(),
+        pendingUpdaterImage: null,
+        error: "Updater self-upgrade rolled back to the previous image.",
+        recovery:
+          "Memex updated, but the updater container rolled back. Check docker compose logs updater and retry the update.",
+      });
     }
 
     const live = await readLiveMemexInfo();

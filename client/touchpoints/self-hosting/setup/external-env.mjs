@@ -2,10 +2,13 @@ export function readExternalServiceEnvironment(env = process.env) {
   const keys = [
     "POSTGRES_HOST",
     "POSTGRES_PORT",
+    "POSTGRES_DB",
+    "POSTGRES_USER",
     "POSTGRES_PASSWORD",
     "QDRANT_URL",
     "QDRANT_PRIVATE_HTTP_HOST",
     "QDRANT_API_KEY",
+    "MEMEX_RELEASE_CHANNEL",
     "MEMEX_UPDATER_URL",
     "MEMEX_UPDATER_TOKEN_FILE",
   ];

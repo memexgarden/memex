@@ -22,8 +22,8 @@ services:
       updater:
         condition: service_healthy
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-postgres}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/memex-secrets/postgres-password
       MEMEX_PERF_PG_SHARED_BUFFERS_MB: ${MEMEX_PERF_PG_SHARED_BUFFERS_MB:-}
       MEMEX_PERF_PG_EFFECTIVE_CACHE_SIZE_MB: ${MEMEX_PERF_PG_EFFECTIVE_CACHE_SIZE_MB:-}
@@ -37,11 +37,7 @@ services:
       - memex-postgres:/var/lib/postgresql/data
       - memex-secrets:/run/memex-secrets:ro
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-postgres}",
-        ]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -93,10 +89,11 @@ services:
     environment:
       MEMEX_PUBLIC_ORIGIN: ${MEMEX_PUBLIC_ORIGIN:?Set the public HTTPS URL in .env}
       MEMEX_DOCKER_INGRESS: proxy
+      MEMEX_RELEASE_CHANNEL: ${MEMEX_RELEASE_CHANNEL:-stable}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_DB: ${POSTGRES_DB:-postgres}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
       QDRANT_URL: http://qdrant:6333
       QDRANT_PRIVATE_HTTP_HOST: qdrant
       MEMEX_UPDATER_URL: http://updater:8090

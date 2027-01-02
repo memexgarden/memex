@@ -230,6 +230,12 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
         ...(externalEnv.POSTGRES_PORT
           ? { POSTGRES_PORT: externalEnv.POSTGRES_PORT }
           : {}),
+        ...(externalEnv.POSTGRES_DB
+          ? { POSTGRES_DB: externalEnv.POSTGRES_DB }
+          : {}),
+        ...(externalEnv.POSTGRES_USER
+          ? { POSTGRES_USER: externalEnv.POSTGRES_USER }
+          : {}),
         ...(externalEnv.MEMEX_UPDATER_URL
           ? { MEMEX_UPDATER_URL: externalEnv.MEMEX_UPDATER_URL }
           : {}),
@@ -262,7 +268,9 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
           release.recommendedExtensionVersion,
         MEMEX_SCHEMA_VERSION: release.schemaVersion,
         MEMEX_COMPATIBILITY_RECORD_ID: `${release.serverVersion}:protocol-1`,
-        MEMEX_RELEASE_CHANNEL: kept("MEMEX_RELEASE_CHANNEL", "stable"),
+        MEMEX_RELEASE_CHANNEL:
+          externalEnv.MEMEX_RELEASE_CHANNEL ||
+          kept("MEMEX_RELEASE_CHANNEL", "stable"),
         MEMEX_RELEASE_MANIFEST_URL: release.releaseManifestUrl,
         MEMEX_RELEASE_PUBLIC_KEY_FILE:
           currentEnvironment.MEMEX_RELEASE_PUBLIC_KEY_FILE ||
