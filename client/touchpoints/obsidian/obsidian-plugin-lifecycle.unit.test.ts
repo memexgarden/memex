@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEFAULT_PULL_IMPORT_SETTINGS,
   OBSIDIAN_IMPORT_CONTENT_TYPE_DEFINITIONS,
@@ -392,6 +392,32 @@ describe("Obsidian sidebar sessions", () => {
     const other = createPane();
     await other.onOpen();
     expect(overlays()).toHaveLength(2);
+    await plugin.onunload();
+    expect(overlays()).toHaveLength(0);
+  });
+
+  it("finishes yielded React unmount work before the DOM environment closes", async () => {
+    let restoreClock: (() => void) | undefined;
+    // Registered before startPlugin so it runs after Happy-DOM removes window,
+    // letting any leftover Scheduler task surface as an unhandled error.
+    onTestFinished(async () => {
+      restoreClock?.();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const { plugin, ready, createPane } = await startPlugin();
+    ready();
+    const panes = [createPane(), createPane(), createPane(), createPane()];
+    for (const pane of panes) await pane.onOpen();
+    await vi.waitFor(() => expect(pages().filter(Boolean)).toHaveLength(4));
+
+    let now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+      now += 10;
+      return now;
+    });
+    restoreClock = () => clock.mockRestore();
+
     await plugin.onunload();
     expect(overlays()).toHaveLength(0);
   });
