@@ -341,6 +341,7 @@ export class GlobalUIAnnotationSaveQueueController {
       const nextRequest = savedRevision
         ? {
             ...queued.request,
+            isUpdate: true,
             resolvedBaseRevision: savedRevision,
             ...(queued.request.draft &&
             (queued.request.isCurrent() ||
@@ -349,6 +350,7 @@ export class GlobalUIAnnotationSaveQueueController {
               ? {
                   draft: {
                     ...queued.request.draft,
+                    isUpdate: true,
                     baseUpdatedAt: savedRevision.updatedAt,
                     ...(savedRevision.updatedAtIso
                       ? { baseUpdatedAtIso: savedRevision.updatedAtIso }

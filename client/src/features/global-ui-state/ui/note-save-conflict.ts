@@ -30,10 +30,10 @@ export function getLiveSaveExpectedUpdatedAt(
   resolvedBaseRevision?: SavedAnnotationRevision,
   options?: { requireAbsentWhenBaseMissing?: boolean },
 ): AnnotationExpectedUpdatedAt | undefined {
-  if (!entry.isUpdate) return null;
   const resolved =
     resolvedBaseRevision?.updatedAtIso ?? resolvedBaseRevision?.updatedAt;
   if (resolved !== undefined) return resolved;
+  if (!entry.isUpdate) return null;
   const base = entry.baseUpdatedAtIso ?? entry.baseUpdatedAt;
   if (base !== undefined) return base;
   return options?.requireAbsentWhenBaseMissing ? null : undefined;
