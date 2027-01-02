@@ -135,6 +135,9 @@
         "touchpoints/extension/scripts/{sync,watch}-extension-static.mjs",
         "touchpoints/self-hosting/ops/{redact-logs,runner}.mjs",
         "touchpoints/self-hosting/setup/configure.mjs",
+        // `touchpoints/self-hosting/docker/updater/Dockerfile` runs `server.mjs`,
+        // and `engine.mjs` spawns `self-upgrade.mjs` in a helper container.
+        "touchpoints/self-hosting/docker/updater/{server,self-upgrade}.mjs",
         // Installed from the template registries, as in the template's Knip
         // configuration. `pnpm run check:coss` and `check:vendor` keep them
         // equal to the registry source.

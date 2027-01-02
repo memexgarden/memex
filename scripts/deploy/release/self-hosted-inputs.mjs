@@ -1,5 +1,6 @@
 export const NATIVE_INPUTS = [
   "client/touchpoints/self-hosting/docker",
+  "server/services/postgres",
   ".github/workflows/release-docker.yml",
   "server/src",
   "server/database",
@@ -18,6 +19,7 @@ export const NATIVE_INPUTS = [
   "scripts/deploy/release/self-hosted-inputs.mjs",
   "scripts/edge-functions",
   "scripts/deploy/release/self-hosted.mjs",
+  "scripts/deploy/release/attach-docker-digests.mjs",
   ".github/workflows/release-self-hosted.yml",
   ".github/workflows/release-native.yml",
   ".nvmrc",

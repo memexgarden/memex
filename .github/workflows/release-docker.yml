@@ -15,61 +15,28 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/memex
+  POSTGRES_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-postgres
+  UPDATER_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-updater
 
 jobs:
-  image:
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    steps:
-      - name: Refuse a second attempt
-        if: ${{ github.run_attempt > 1 }}
-        run: exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version-file: .nvmrc
-      - name: Fetch the signed release and test the image
-        env:
-          MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
-          MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
-          MEMEX_NATIVE_TAG: ${{ inputs.tag }}
-          MEMEX_IMAGE: memex:candidate
-        run: |
-          node scripts/deploy/release/self-hosted.mjs download-docker
-          tar -xzf bundle.tar.gz
-          docker build --build-context release=bundle -t "$MEMEX_IMAGE" client/touchpoints/self-hosting/docker
-          bash client/touchpoints/self-hosting/docker/smoke.sh
-      - name: Push tested architecture
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}-${{ matrix.arch }}
-        run: |
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag memex:candidate "$IMAGE:$TAG"
-          docker push "$IMAGE:$TAG"
   publish:
-    needs: image
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Refuse a second attempt
         if: ${{ github.run_attempt > 1 }}
         run: exit 1
-      - name: Publish both architectures under one version
+      - name: Promote verified multi-arch candidate images under the release version
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           version=${TAG#self-hosted-}
           version=${version%%-*}
-          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+          for repo in "$IMAGE" "$POSTGRES_IMAGE" "$UPDATER_IMAGE"; do
+            docker buildx imagetools inspect "$repo:$TAG" >/dev/null
+            docker buildx imagetools create -t "$repo:$version" -t "$repo:latest" "$repo:$TAG"
+            docker buildx imagetools inspect "$repo:$version" --format '{{.Manifest.Digest}}' >> "$GITHUB_STEP_SUMMARY"
+          done

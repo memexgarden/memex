@@ -81,10 +81,12 @@ export function createReleaseRuntime(params: {
         `Release manifest channel ${manifest.channel} does not match ${params.config.releaseChannel}`,
       );
     }
+    const requiresDockerImages = Boolean(params.config.dockerIngress);
     const release = [...manifest.releases]
       .sort((left, right) => compareMemexVersions(right.version, left.version))
       .find(
         (candidate) =>
+          (!requiresDockerImages || Boolean(candidate.docker?.images)) &&
           compareMemexVersions(
             candidate.version,
             params.config.discovery.serverVersion,
@@ -105,7 +107,7 @@ export function createReleaseRuntime(params: {
   /** A check that its request stops leaves the result of the last check. */
   const check = (): Effect.Effect<ReleaseCheck, unknown> =>
     Effect.gen(function* () {
-      if (params.config.dockerIngress) {
+      if (params.config.dockerIngress && !params.config.dockerUpdaterUrl) {
         lastCheck = {
           release: null,
           state: {

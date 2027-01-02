@@ -1,4 +1,7 @@
 services:
+  updater:
+    environment:
+      MEMEX_UPDATER_MEMEX_URL: ${MEMEX_PUBLIC_ORIGIN:?Set the public HTTPS URL in .env}
   memex:
     environment:
       MEMEX_DOCKER_INGRESS: direct

@@ -61,6 +61,8 @@ jobs:
   self-hosted:
     needs: plan
     if: ${{ needs.plan.outputs.changed == 'true' && needs.plan.outputs.hash != inputs.prepared_hash }}
+    permissions:
+      contents: read
     uses: ./.github/workflows/release-self-hosted.yml
     secrets:
       MEMEX_SIGNING_PRIVATE_KEY: ${{ secrets.MEMEX_SIGNING_PRIVATE_KEY }}
@@ -70,9 +72,129 @@ jobs:
       rehearsal: false
       previous: ${{ needs.plan.outputs.previous == 'true' }}
 
-  publish-native:
+  docker-candidate:
     needs: [plan, self-hosted]
-    if: ${{ needs.self-hosted.result == 'success' }}
+    if: ${{ needs.self-hosted.result == 'success' && vars.MEMEX_DOCKER_ENABLED == 'true' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-candidate
+      - name: Build, verify, and push candidate architecture images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.self-hosted.outputs.digest }}
+          TAG: ${{ needs.self-hosted.outputs.tag }}-${{ matrix.arch }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/memex
+          POSTGRES_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-postgres
+          UPDATER_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-updater
+          MEMEX_IMAGE: memex:candidate
+          MEMEX_POSTGRES_IMAGE: memex-postgres:candidate
+          MEMEX_UPDATER_IMAGE: memex-updater:candidate
+          MEMEX_QDRANT_IMAGE: qdrant/qdrant@sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac
+        run: |
+          set -euo pipefail
+          echo "$DIGEST  bundle.tar.gz" | sha256sum --check
+          tar -xzf bundle.tar.gz
+          docker pull "$MEMEX_QDRANT_IMAGE"
+          docker build --build-context release=bundle -t "$MEMEX_IMAGE" client/touchpoints/self-hosting/docker
+          docker build -t "$MEMEX_POSTGRES_IMAGE" server/services/postgres
+          docker build --build-context release=bundle -f client/touchpoints/self-hosting/docker/updater/Dockerfile -t "$MEMEX_UPDATER_IMAGE" client/touchpoints/self-hosting/docker
+          bash client/touchpoints/self-hosting/docker/smoke.sh
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$MEMEX_IMAGE" "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG"
+          docker tag "$MEMEX_POSTGRES_IMAGE" "$POSTGRES_IMAGE:$TAG"
+          docker push "$POSTGRES_IMAGE:$TAG"
+          docker tag "$MEMEX_UPDATER_IMAGE" "$UPDATER_IMAGE:$TAG"
+          docker push "$UPDATER_IMAGE:$TAG"
+
+  sign-docker-manifest:
+    needs: [plan, self-hosted, docker-candidate]
+    if: ${{ needs.docker-candidate.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: self-hosted-signing
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-candidate
+          path: candidate
+      - name: Assemble multi-arch candidate images and sign their digests into the manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.self-hosted.outputs.tag }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/memex
+          POSTGRES_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-postgres
+          UPDATER_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-updater
+          QDRANT_IMAGE: qdrant/qdrant@sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac
+          MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
+          MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
+          PRIVATE_KEY: ${{ secrets.MEMEX_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$TAG" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+          docker buildx imagetools create -t "$POSTGRES_IMAGE:$TAG" "$POSTGRES_IMAGE:$TAG-amd64" "$POSTGRES_IMAGE:$TAG-arm64"
+          docker buildx imagetools create -t "$UPDATER_IMAGE:$TAG" "$UPDATER_IMAGE:$TAG-amd64" "$UPDATER_IMAGE:$TAG-arm64"
+          memex_digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}')
+          postgres_digest=$(docker buildx imagetools inspect "$POSTGRES_IMAGE:$TAG" --format '{{.Manifest.Digest}}')
+          updater_digest=$(docker buildx imagetools inspect "$UPDATER_IMAGE:$TAG" --format '{{.Manifest.Digest}}')
+          MEMEX_DOCKER_IMAGES_JSON=$(node -e 'console.log(JSON.stringify({memex:process.argv[1],postgres:process.argv[2],qdrant:process.argv[3],updater:process.argv[4]}))' \
+            "$IMAGE@$memex_digest" "$POSTGRES_IMAGE@$postgres_digest" "$QDRANT_IMAGE" "$UPDATER_IMAGE@$updater_digest")
+          export MEMEX_DOCKER_IMAGES_JSON
+          node scripts/deploy/release/attach-docker-digests.mjs candidate/release-manifest.json "$RUNNER_TEMP/docker-payload.json"
+          umask 077
+          export MEMEX_SIGNING_KEY_ID="$MEMEX_RELEASE_KEY_ID"
+          export MEMEX_SIGNING_PRIVATE_KEY_FILE="$RUNNER_TEMP/release.key"
+          trap 'rm -f "$MEMEX_SIGNING_PRIVATE_KEY_FILE"' EXIT
+          printf '%s\n' "${PRIVATE_KEY:?}" > "$MEMEX_SIGNING_PRIVATE_KEY_FILE"
+          unset PRIVATE_KEY
+          node scripts/build-tools/sign-self-hosted-document.mjs "$RUNNER_TEMP/docker-payload.json" candidate/release-manifest.json
+          node scripts/deploy/release/self-hosted.mjs verify-candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-candidate-docker
+          path: candidate/
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-native:
+    needs: [plan, self-hosted, docker-candidate, sign-docker-manifest]
+    if: >-
+      ${{ !cancelled() && needs.self-hosted.result == 'success' &&
+          ((vars.MEMEX_DOCKER_ENABLED == 'true' &&
+            needs.docker-candidate.result == 'success' &&
+            needs.sign-docker-manifest.result == 'success') ||
+           (vars.MEMEX_DOCKER_ENABLED != 'true' &&
+            needs.docker-candidate.result == 'skipped' &&
+            needs.sign-docker-manifest.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,7 +207,7 @@ jobs:
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
-          name: native-candidate
+          name: ${{ needs.sign-docker-manifest.result == 'success' && 'native-candidate-docker' || 'native-candidate' }}
       - name: Stage the signed prerelease for update tests without replacing existing assets
         env:
           GH_TOKEN: ${{ github.token }}

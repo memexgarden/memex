@@ -12,6 +12,10 @@ import {
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import {
+  readDockerUpdaterStatus,
+  syncDockerUpdateRequest,
+} from "./docker-updater-client.mjs";
 import { createBackupLocation } from "./backup-location.mjs";
 import { replaceEnvironmentValues } from "./environment-text.mjs";
 import { runPerformanceRequest } from "./performance-request.mjs";
@@ -157,12 +161,9 @@ function launcherModuleUrl(filename) {
 }
 
 async function resolvePostgresTool(name) {
-  if (
-    operationsEnv.MEMEX_MANAGED_DEPLOYMENT === "true" ||
-    operationsEnv.MEMEX_LAUNCHER_MODE === "railway"
-  ) {
-    return name;
-  }
+  const { usesSystemPostgresTools } =
+    await import("./docker-updater-client.mjs");
+  if (usesSystemPostgresTools(operationsEnv)) return name;
   const { resolveInstalledBinaries } = await import(
     launcherModuleUrl("services.mjs")
   );
@@ -257,7 +258,9 @@ async function waitForPublicReadiness(timeoutMs = 120_000, explicitUrl = null) {
     ? new URL(explicitUrl)
     : operationsEnv.MEMEX_INTERNAL_READINESS_URL
       ? new URL(operationsEnv.MEMEX_INTERNAL_READINESS_URL)
-      : new URL("/readyz", operationsEnv.MEMEX_PUBLIC_ORIGIN);
+      : operationsEnv.MEMEX_DOCKER_INGRESS === "proxy"
+        ? new URL("http://127.0.0.1:8080/readyz")
+        : new URL("/readyz", operationsEnv.MEMEX_PUBLIC_ORIGIN);
   const deadline = Date.now() + timeoutMs;
   let readinessError = "readiness did not respond";
   while (Date.now() < deadline) {
@@ -391,21 +394,51 @@ function* processRequests({ io, guarded }, { backupsOnly = false } = {}) {
     if (!release) return;
     yield* guarded(io(() => mkdir(operationsDirectory, { recursive: true })));
     yield* guarded(io(() => mkdir(backupsDirectory, { recursive: true })));
-    // Docker replaces the image. Core runs its own backup schedule.
-    const performanceOnly = !backupsOnly && operationsEnv.MEMEX_DOCKER_INGRESS;
+    // Docker uses manual Compose unless MEMEX_UPDATER_URL is configured.
+    const dockerMode =
+      !backupsOnly && Boolean(operationsEnv.MEMEX_DOCKER_INGRESS);
+    const hasDockerUpdater =
+      dockerMode && Boolean(operationsEnv.MEMEX_UPDATER_URL?.trim());
+    const updaterStatus = hasDockerUpdater
+      ? yield* guarded(io(() => readDockerUpdaterStatus(operationsEnv)))
+      : null;
     const entries = yield* guarded(io(() => readdir(operationsDirectory)));
     for (const filename of entries.sort()) {
       if (!filename.endsWith(".json")) continue;
-      if (performanceOnly && !filename.startsWith("performance-request-"))
+      if (
+        dockerMode &&
+        !filename.startsWith("performance-request-") &&
+        !(hasDockerUpdater && filename === "update-request.json")
+      )
         continue;
       if (backupsOnly && !filename.startsWith("backup-request-")) continue;
+      if (updaterStatus?.running && filename !== "update-request.json")
+        continue;
       const source = path.join(operationsDirectory, filename);
       try {
         const request = JSON.parse(
           yield* guarded(io(() => readFile(source, "utf8"))),
         );
         if (filename === "update-request.json") {
-          yield* guarded(io(() => applyUpdate(request)));
+          if (hasDockerUpdater) {
+            const outcome = yield* guarded(
+              io(() =>
+                syncDockerUpdateRequest({
+                  operationsEnv,
+                  request,
+                  stateRoot,
+                  atomicJson,
+                  log,
+                }),
+              ),
+            );
+            if (!outcome.done) continue;
+            if (outcome.failed) {
+              throw new Error(outcome.error ?? "Docker update failed");
+            }
+          } else {
+            yield* guarded(io(() => applyUpdate(request)));
+          }
         } else if (filename.startsWith("backup-request-")) {
           yield* guarded(
             io(() =>
@@ -415,7 +448,9 @@ function* processRequests({ io, guarded }, { backupsOnly = false } = {}) {
             ),
           );
         } else if (filename.startsWith("performance-request-")) {
-          yield* guarded(io(() => applyPerformanceRequest(request)));
+          yield* guarded(
+            io(() => applyPerformanceRequest(request, { env: operationsEnv })),
+          );
         } else {
           continue;
         }
@@ -436,7 +471,7 @@ function* processRequests({ io, guarded }, { backupsOnly = false } = {}) {
       }
     }
     yield* guarded(io(() => pruneOperationHistory()));
-    if (backupsOnly || performanceOnly) return;
+    if (backupsOnly || dockerMode) return;
 
     let lastBackup = null;
     try {

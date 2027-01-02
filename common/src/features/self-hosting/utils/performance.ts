@@ -67,6 +67,7 @@ export const memexPerformanceCatalogueSchema = z.object({
   version: z.literal(MEMEX_PERFORMANCE_SETTINGS_VERSION),
   presets: z.array(memexPerformancePresetSchema).min(1),
   presetsOnly: z.boolean().optional(),
+  externalServices: z.array(z.string().min(1)).optional(),
   groups: z.array(memexPerformanceGroupSchema).min(1),
   settings: z.array(memexPerformanceSettingDefinitionSchema).min(1),
 });

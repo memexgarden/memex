@@ -51,6 +51,7 @@ import {
   computePerformanceChanges,
   formatPerformanceServiceName,
   formatSettingRestartText,
+  isSettingExternal,
 } from "./performance-card-logic";
 
 function formatTimestamp(value: string | null | undefined): string {
@@ -66,12 +67,19 @@ function formatTimestamp(value: string | null | undefined): string {
 
 function SettingRestartMarker(props: {
   setting: MemexPerformanceSettingDefinition;
+  externalServices?: string[];
 }) {
-  const { setting } = props;
+  const { setting, externalServices } = props;
+  const external = isSettingExternal(setting, externalServices);
+  const localRestarts = setting.restartServices.filter(
+    (service) => !externalServices?.includes(service),
+  );
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <FieldDescription>{formatSettingRestartText(setting)}</FieldDescription>
-      {setting.restartServices.length > 0 && (
+      <FieldDescription>
+        {formatSettingRestartText(setting, externalServices)}
+      </FieldDescription>
+      {!external && localRestarts.length > 0 && (
         <Badge variant={setting.downtime ? "warning" : "secondary"} size="sm">
           {setting.downtime ? "Brief downtime" : "No downtime"}
         </Badge>
@@ -115,6 +123,7 @@ function PerformanceSettingRow({
   numericText,
   errorMessage,
   disabled,
+  externalServices,
 }: {
   setting: MemexPerformanceSettingDefinition;
   logic: PerformanceCardLogic;
@@ -122,24 +131,29 @@ function PerformanceSettingRow({
   numericText: string;
   errorMessage: string | undefined;
   disabled: boolean;
+  externalServices?: string[];
 }) {
   const options = setting.options ?? [];
+  const rowDisabled = disabled || isSettingExternal(setting, externalServices);
   return (
     <Field
       name={setting.id}
       invalid={Boolean(errorMessage)}
-      disabled={disabled}
+      disabled={rowDisabled}
       className="@container/setting-row w-full"
     >
       <div className="flex w-full flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <FieldLabel>{setting.label}</FieldLabel>
-          <SettingRestartMarker setting={setting} />
+          <SettingRestartMarker
+            setting={setting}
+            externalServices={externalServices}
+          />
         </div>
         {setting.type === "boolean" ? (
           <Switch
             checked={Boolean(value)}
-            disabled={disabled}
+            disabled={rowDisabled}
             onCheckedChange={(checked) =>
               logic.setBooleanValue(setting.id, checked)
             }
@@ -150,7 +164,7 @@ function PerformanceSettingRow({
               <Select
                 items={options}
                 value={String(value ?? "")}
-                disabled={disabled}
+                disabled={rowDisabled}
                 onValueChange={(nextValue) =>
                   logic.setEnumValue(setting.id, nextValue)
                 }
@@ -176,7 +190,7 @@ function PerformanceSettingRow({
                   max={setting.max}
                   step={1}
                   value={numericText}
-                  disabled={disabled}
+                  disabled={rowDisabled}
                   onChange={(event) =>
                     logic.setNumericInput(setting.id, event.target.value)
                   }
@@ -253,6 +267,7 @@ export function PerformanceCard(props: {
       numericText={numericInputText[setting.id] ?? ""}
       errorMessage={fieldErrors[setting.id]}
       disabled={isBusy}
+      externalServices={catalogue?.externalServices}
     />
   );
 
@@ -308,6 +323,22 @@ export function PerformanceCard(props: {
               </AlertAction>
             </Alert>
           )}
+
+          {catalogue?.externalServices &&
+            catalogue.externalServices.length > 0 && (
+              <Alert variant="info">
+                <AlertTitle>
+                  Container-managed database and search limits
+                </AlertTitle>
+                <AlertDescription>
+                  {`${catalogue.externalServices
+                    .map(formatPerformanceServiceName)
+                    .join(
+                      " and ",
+                    )} limits live in .env and apply on the next docker compose up -d. App limits below apply in place.`}
+                </AlertDescription>
+              </Alert>
+            )}
 
           {isPending && pending && (
             <Alert variant="info">

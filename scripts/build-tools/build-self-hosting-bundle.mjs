@@ -188,7 +188,7 @@ await copyFilteredFiles(
 await copyFilteredFiles(
   path.join(repoRoot, "client/touchpoints/self-hosting/setup"),
   path.join(outputRoot, "client/touchpoints/self-hosting/setup"),
-  (name) => name === "configure.mjs",
+  (name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs"),
 );
 await copyFilteredFiles(
   path.join(repoRoot, "client/touchpoints/self-hosting/ops"),

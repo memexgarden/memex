@@ -68,3 +68,41 @@ it("keeps custom limits available outside the systemd service", async () => {
   expect(result.current).toMatchObject({ preset: "custom", values: custom });
   expect(result.pending).not.toBeNull();
 });
+
+it("excludes external postgres and qdrant from restarts and rejects external-only changes in Docker", async () => {
+  const { apply, status } = await setup({
+    MEMEX_DOCKER_INGRESS: "proxy",
+    POSTGRES_HOST: "postgres",
+    QDRANT_URL: "http://qdrant:6333",
+  });
+  const initial = await status();
+  expect(initial.catalogue.externalServices).toEqual(["postgres", "qdrant"]);
+
+  const applied = await apply("eco", eco);
+  expect(applied.pending?.restartServices).not.toContain("postgres");
+  expect(applied.pending?.restartServices).not.toContain("qdrant");
+
+  // Wait for no pending op by simulating only an external-service change.
+  const externalOnlySetting = profiles.settings.find(
+    (entry) =>
+      entry.restartServices.length === 1 &&
+      entry.restartServices[0] === "postgres" &&
+      entry.values.eco !== entry.values.normal,
+  )!;
+  const setup2 = await setup({
+    MEMEX_DOCKER_INGRESS: "proxy",
+    POSTGRES_HOST: "postgres",
+    QDRANT_URL: "http://qdrant:6333",
+  });
+  await setup2.apply("eco", eco);
+  const opsDir = path.join(setup2.root, "operations");
+  for (const name of await readdir(opsDir)) {
+    await rm(path.join(opsDir, name));
+  }
+  await expect(
+    setup2.apply("custom", {
+      ...eco,
+      [externalOnlySetting.id]: externalOnlySetting.values.normal,
+    }),
+  ).rejects.toMatchObject({ statusCode: 400 });
+});

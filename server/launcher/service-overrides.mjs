@@ -384,6 +384,15 @@ export const applyRuntimeModeOverrides = Effect.fnUntraced(
       }
     }
 
+    for (const name of config.externalServices ?? []) {
+      registry.delete(name);
+      for (const service of registry.values()) {
+        service.dependsOn = service.dependsOn.filter(
+          (dependency) => dependency !== name,
+        );
+      }
+    }
+
     if (config.mode === "local") {
       if (resolveLocalIdleShutdownMs(config) > 0) {
         const gateway = registry.get("gateway");

@@ -64,8 +64,24 @@ wake again on the next request.
 
 ### Docker Compose
 
-Use this option on an AMD64 or ARM64 Linux server with Docker Engine and
-Compose. The image becomes available after the first Docker release.
+Use this option on any AMD64 or ARM64 Linux server with Docker Engine (or
+Podman) and Compose, including non-Debian distributions, NAS hosts and shared
+machines. Choose the [native installer](#install) instead on a dedicated
+Debian or Ubuntu VPS where you prefer `systemd` with no container runtime.
+
+The Compose stack runs four containers on a private network:
+
+- `memex`: web app, core server, gateway, PostgREST, Realtime, workers, file
+  storage and provider runtime. It has no access to Docker.
+- `postgres`: Memex PostgreSQL 17 image with required extensions and optional
+  `pgBackRest` S3 point-in-time recovery. Not published on host ports.
+- `qdrant`: search index with its own storage volume and memory limit. Not
+  published on host ports.
+- `updater`: the only container with access to `/var/run/docker.sock`. It
+  generates shared first-run secrets, independently verifies signed release
+  digests, runs a backup before migrations and replaces only changed
+  containers so app updates leave `postgres` and `qdrant` running.
+
 Download [compose.yaml](client/touchpoints/self-hosting/docker/compose.yaml)
 and [.env.example](client/touchpoints/self-hosting/docker/.env.example)
 into a new directory. Rename the example to `.env` and set
@@ -77,6 +93,9 @@ into a new directory. Rename the example to `.env` and set
   With Compose 2.24.4 or later, also download
   [compose.direct.yaml](client/touchpoints/self-hosting/docker/compose.direct.yaml).
   Add `COMPOSE_FILE=compose.yaml:compose.direct.yaml` to `.env`. Caddy handles TLS.
+- **Podman or SELinux enforcing**. Also download
+  [compose.selinux.yaml](client/touchpoints/self-hosting/docker/compose.selinux.yaml)
+  and include it in `COMPOSE_FILE`.
 
 Run these commands in that directory. Open the private link in your browser
 to create the first admin account.
@@ -86,10 +105,13 @@ docker compose up -d --wait
 docker compose exec memex bin/memex setup
 ```
 
-Keep the same directory and project name. The named volume contains your
-database, files, search index, settings and credentials. **Deleting the
-volume deletes the instance.** See [Docker backups and updates](client/touchpoints/self-hosting/release.md#docker-backups-and-updates)
-before you upgrade.
+Click **Install update** in **Settings > Admin** (or enable automatic updates
+in the update prompt) without routine shell commands. Keep the same directory
+and project name.
+The named volumes hold your database, search index, files, settings and
+credentials. **Deleting the volumes deletes the instance.** See
+[Docker backups and updates](client/touchpoints/self-hosting/release.md#docker-backups-and-updates)
+for updater permissions, `.env` tuning and manual recovery.
 
 ### Native installation requirements
 

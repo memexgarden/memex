@@ -21,6 +21,21 @@ const memexReleaseLauncherSchema = z.object({
   programs: z.array(z.string().min(1)),
 });
 
+const memexDockerImageDigestSchema = z
+  .string()
+  .regex(
+    /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$/,
+  );
+
+const memexReleaseDockerSchema = z.object({
+  images: z.object({
+    memex: memexDockerImageDigestSchema,
+    postgres: memexDockerImageDigestSchema,
+    qdrant: memexDockerImageDigestSchema,
+    updater: memexDockerImageDigestSchema,
+  }),
+});
+
 const memexReleaseRecordSchema = z.object({
   version: memexVersionSchema,
   runtime: z.literal("native").optional(),
@@ -31,6 +46,7 @@ const memexReleaseRecordSchema = z.object({
   maxExtensionVersion: memexVersionSchema.nullable(),
   recommendedExtensionVersion: memexVersionSchema,
   launcher: memexReleaseLauncherSchema.optional(),
+  docker: memexReleaseDockerSchema.optional(),
   artifacts: z.array(memexReleaseArtifactSchema),
   releaseNotesUrl: z.string().url(),
   requiresBackup: z.boolean(),

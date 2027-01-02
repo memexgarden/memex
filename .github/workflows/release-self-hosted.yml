@@ -152,9 +152,15 @@ jobs:
     needs: package
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     strategy:
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -163,12 +169,39 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: native-candidate
-      - name: Start and recreate the container
+      - name: Build and test the four-container Compose stack
         env:
           DIGEST: ${{ needs.package.outputs.digest }}
           MEMEX_IMAGE: memex:candidate
+          MEMEX_POSTGRES_IMAGE: memex-postgres:candidate
+          MEMEX_UPDATER_IMAGE: memex-updater:candidate
+          MEMEX_QDRANT_IMAGE: qdrant/qdrant@sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac
         run: |
           echo "$DIGEST  bundle.tar.gz" | sha256sum --check
           tar -xzf bundle.tar.gz
+          docker pull "$MEMEX_QDRANT_IMAGE"
           docker build --build-context release=bundle -t "$MEMEX_IMAGE" client/touchpoints/self-hosting/docker
+          docker build -t "$MEMEX_POSTGRES_IMAGE" server/services/postgres
+          docker build --build-context release=bundle -f client/touchpoints/self-hosting/docker/updater/Dockerfile -t "$MEMEX_UPDATER_IMAGE" client/touchpoints/self-hosting/docker
           bash client/touchpoints/self-hosting/docker/smoke.sh
+
+  local-without-docker:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Verify local launcher works without any container runtime
+        run: |
+          set -euo pipefail
+          mask_dir=$(mktemp -d)
+          for bin in docker podman nerdctl; do
+            printf '#!/bin/sh\necho "Container runtime %s is disabled" >&2\nexit 127\n' "$bin" > "$mask_dir/$bin"
+            chmod +x "$mask_dir/$bin"
+          done
+          export PATH="$mask_dir:$PATH"
+          pnpm --filter server exec vitest run src/features/self-hosting/runtime/launcher-external-services.unit.test.ts src/features/self-hosting/runtime/docker-updater.unit.test.ts src/features/self-hosting/runtime/docker-release-runtime.unit.test.ts

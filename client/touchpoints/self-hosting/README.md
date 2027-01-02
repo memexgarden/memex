@@ -47,19 +47,19 @@ The supported server targets exclude macOS.
 
 ### Supported V1 environments
 
-- Debian or Ubuntu (`amd64` or `arm64`) with `systemd`, on a VPS or at home.
-- Railway with a provider-assigned or custom HTTPS domain.
-- [Docker Compose](../../../README.md#docker-compose) on AMD64 and ARM64 Linux servers.
+- Debian or Ubuntu (`amd64` or `arm64`) with `systemd`.
+- Railway with a provider or custom HTTPS domain.
+- [Docker Compose](../../../README.md#docker-compose) on `amd64` and `arm64`
+  Linux (`memex`, `postgres`, `qdrant` and `updater`).
+- Local development stays native on macOS and Linux.
 
 ### User success path
 
-1. Run `curl -fsSL https://memex.garden/install.sh | sh` on Linux or give
-   it to your agent.
-2. Open the private setup link. For unattended installs, retrieve it with
-   `sudo /opt/memex/current/bin/memex setup` over SSH. Create the admin
-   account and choose sign-up providers, AI and social settings.
-3. Sign in on the instance in the browser with the extension and accept the
-   connection. Memex offers updates as signed releases appear.
+1. Run `curl -fsSL https://memex.garden/install.sh | sh` on Linux.
+2. Open the private setup link (or run `sudo /opt/memex/current/bin/memex setup`
+   over SSH), create the admin account, and choose providers and settings.
+3. Sign in with the extension and accept the connection. Signed releases appear
+   for manual or automatic updates.
 
 ### V1 non-goals
 
@@ -492,8 +492,8 @@ When enabled, the server checks the signed release channel every 15 minutes and
 queues entitled updates through the same operations controller. Update
 preferences are stored in instance state and included in encrypted backups.
 
-The admin page shows the version, entitlement and operation status.
-Native admins can request updates there. Docker admins see the Compose commands.
+The admin page shows version and status. Native and updater-enabled Docker
+admins request updates there; others see Compose commands.
 
 ## Storage, media, and providers
 

@@ -1,17 +1,121 @@
 services:
+  updater:
+    image: ${MEMEX_UPDATER_IMAGE:-ghcr.io/memexgarden/memex-updater:latest}
+    restart: unless-stopped
+    environment:
+      MEMEX_RELEASE_CHANNEL: ${MEMEX_RELEASE_CHANNEL:-stable}
+      MEMEX_UPDATER_MEMEX_URL: http://memex:8080
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      MEMEX_UPDATER_TOKEN: ${MEMEX_UPDATER_TOKEN:-}
+    volumes:
+      - ${MEMEX_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - memex-secrets:/run/memex-secrets
+      - memex-updater:/var/lib/memex-updater
+    networks:
+      - memex-internal
+
+  postgres:
+    image: ${MEMEX_POSTGRES_IMAGE:-ghcr.io/memexgarden/memex-postgres:latest}
+    restart: unless-stopped
+    depends_on:
+      updater:
+        condition: service_healthy
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/memex-secrets/postgres-password
+      MEMEX_PERF_PG_SHARED_BUFFERS_MB: ${MEMEX_PERF_PG_SHARED_BUFFERS_MB:-}
+      MEMEX_PERF_PG_EFFECTIVE_CACHE_SIZE_MB: ${MEMEX_PERF_PG_EFFECTIVE_CACHE_SIZE_MB:-}
+      MEMEX_PITR_MODE: ${MEMEX_PITR_MODE:-off}
+      MEMEX_PITR_S3_ENDPOINT: ${MEMEX_PITR_S3_ENDPOINT:-}
+      PGBACKREST_REPO1_S3_BUCKET: ${PGBACKREST_REPO1_S3_BUCKET:-}
+      PGBACKREST_REPO1_S3_REGION: ${PGBACKREST_REPO1_S3_REGION:-}
+      PGBACKREST_REPO1_S3_KEY: ${PGBACKREST_REPO1_S3_KEY:-}
+      PGBACKREST_REPO1_S3_KEY_SECRET: ${PGBACKREST_REPO1_S3_KEY_SECRET:-}
+    volumes:
+      - memex-postgres:/var/lib/postgresql/data
+      - memex-secrets:/run/memex-secrets:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - memex-internal
+
+  qdrant:
+    image: ${MEMEX_QDRANT_IMAGE:-qdrant/qdrant:v1.20.2}
+    restart: unless-stopped
+    depends_on:
+      updater:
+        condition: service_healthy
+    mem_limit: ${MEMEX_QDRANT_MEMORY_LIMIT:-512m}
+    command:
+      [
+        "./entrypoint.sh",
+        "--config-path",
+        "/run/memex-secrets/qdrant-config.yaml",
+      ]
+    volumes:
+      - memex-qdrant:/qdrant/storage
+      - memex-secrets:/run/memex-secrets:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - memex-internal
+
   memex:
     image: ${MEMEX_IMAGE:-ghcr.io/memexgarden/memex:latest}
     init: true
     restart: unless-stopped
     stop_grace_period: 3m
+    depends_on:
+      updater:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
     environment:
       MEMEX_PUBLIC_ORIGIN: ${MEMEX_PUBLIC_ORIGIN:?Set the public HTTPS URL in .env}
       MEMEX_DOCKER_INGRESS: proxy
+      MEMEX_RELEASE_CHANNEL: ${MEMEX_RELEASE_CHANNEL:-stable}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_PRIVATE_HTTP_HOST: qdrant
+      MEMEX_UPDATER_URL: http://updater:8090
+      MEMEX_UPDATER_TOKEN_FILE: /run/memex-secrets/updater-token
     ports:
       - "127.0.0.1:${MEMEX_PORT:-8080}:8080"
     volumes:
       - memex-data:/data
       - memex-backups:/backups
+      # Reviewed: RX-19
+      - memex-secrets:/run/memex-secrets:ro
+    networks:
+      - memex-internal
+
+networks:
+  memex-internal:
+    driver: bridge
+
 volumes:
   memex-data:
   memex-backups:
+  memex-postgres:
+  memex-qdrant:
+  memex-secrets:
+  memex-updater:

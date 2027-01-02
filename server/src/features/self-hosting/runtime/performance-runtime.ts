@@ -40,6 +40,7 @@ function computeChangedSettingIds(params: {
 function computeRestartServices(params: {
   catalogue: MemexPerformanceCatalogue;
   changedSettingIds: string[];
+  externalServices: Set<string>;
 }): string[] {
   const changedSet = new Set(params.changedSettingIds);
   const services: string[] = [];
@@ -47,6 +48,7 @@ function computeRestartServices(params: {
   for (const setting of params.catalogue.settings) {
     if (!changedSet.has(setting.id)) continue;
     for (const service of setting.restartServices) {
+      if (params.externalServices.has(service)) continue;
       if (!seen.has(service)) {
         seen.add(service);
         services.push(service);
@@ -56,13 +58,44 @@ function computeRestartServices(params: {
   return services;
 }
 
+function areAllChangesExternal(params: {
+  catalogue: MemexPerformanceCatalogue;
+  changedSettingIds: string[];
+  externalServices: Set<string>;
+}): boolean {
+  if (
+    params.changedSettingIds.length === 0 ||
+    params.externalServices.size === 0
+  ) {
+    return false;
+  }
+  const byId = new Map(
+    params.catalogue.settings.map((setting) => [setting.id, setting]),
+  );
+  return params.changedSettingIds.every((id) => {
+    const setting = byId.get(id);
+    return (
+      setting !== undefined &&
+      setting.restartServices.length > 0 &&
+      setting.restartServices.every((service) =>
+        params.externalServices.has(service),
+      )
+    );
+  });
+}
+
 export function createPerformanceRuntime(params: {
   config: SelfHostedServerConfig;
   storage: PerformanceSettingsStorage;
 }) {
+  const externalServicesList = params.config.externalServices ?? [];
+  const externalServices = new Set(externalServicesList);
   const catalogue = {
     ...performanceCatalogue,
     presetsOnly: params.config.performancePresetsOnly,
+    ...(externalServicesList.length > 0
+      ? { externalServices: externalServicesList }
+      : {}),
   };
   const getStatus = (): Effect.Effect<
     MemexPerformanceStatusResponse,
@@ -138,9 +171,24 @@ export function createPerformanceRuntime(params: {
               current,
               nextValues,
             });
+            if (
+              areAllChangesExternal({
+                catalogue,
+                changedSettingIds,
+                externalServices,
+              })
+            ) {
+              return yield* Effect.fail(
+                new RequestBodyError(
+                  "Postgres and Qdrant performance settings live in .env and apply on the next docker compose up -d.",
+                  400,
+                ),
+              );
+            }
             const restartServices = computeRestartServices({
               catalogue,
               changedSettingIds,
+              externalServices,
             });
 
             const nowIso = new Date().toISOString();
