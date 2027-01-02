@@ -36,6 +36,16 @@ async function updaterFetch(updaterUrl, pathname, token, options = {}) {
   return body;
 }
 
+export function usesSystemPostgresTools(operationsEnv) {
+  const host = operationsEnv.POSTGRES_HOST?.trim() ?? "";
+  return (
+    operationsEnv.MEMEX_MANAGED_DEPLOYMENT === "true" ||
+    operationsEnv.MEMEX_LAUNCHER_MODE === "railway" ||
+    (Boolean(host) &&
+      !/^(127\.0\.0\.1|localhost|::1|0\.0\.0\.0|::)$/i.test(host))
+  );
+}
+
 export async function readDockerUpdaterStatus(operationsEnv) {
   const updaterUrl = operationsEnv.MEMEX_UPDATER_URL?.trim();
   if (!updaterUrl) return null;
@@ -72,6 +82,10 @@ export async function syncDockerUpdateRequest({
   if (!targetVersion) {
     throw new Error("Update request is missing target release version");
   }
+  const requestId =
+    typeof request.requestedAt === "string" && request.requestedAt.trim()
+      ? request.requestedAt.trim()
+      : null;
   const statusPath = path.join(stateRoot, "last-update.json");
   const current = await updaterFetch(updaterUrl, "/status", token);
 
@@ -88,7 +102,11 @@ export async function syncDockerUpdateRequest({
       log(`Docker updater completed update to ${targetVersion}`);
       return { done: true, failed: false };
     }
-    if (current.state === "failed" || current.state === "rolled_back") {
+    const sameAttempt = !requestId || current.requestId === requestId;
+    if (
+      sameAttempt &&
+      (current.state === "failed" || current.state === "rolled_back")
+    ) {
       await atomicJson(statusPath, {
         state: "failed",
         failedAt: current.failedAt ?? new Date().toISOString(),
@@ -122,6 +140,7 @@ export async function syncDockerUpdateRequest({
       operation: "update",
       instanceId: request.instanceId ?? operationsEnv.MEMEX_INSTANCE_ID ?? "",
       version: targetVersion,
+      ...(requestId ? { requestId } : {}),
     }),
   });
   await atomicJson(statusPath, {

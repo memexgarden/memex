@@ -27,7 +27,6 @@ export function attachDockerDigestsToDocument({
   publicKey,
   images,
 }) {
-  // Independently verify the existing signed manifest before adding Docker digests.
   readStable(document, keyId, publicKey);
   const payload = JSON.parse(
     Buffer.from(document.payload, "base64url").toString("utf8"),

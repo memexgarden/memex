@@ -45,8 +45,9 @@ set +a
 node client/touchpoints/self-hosting/setup/configure.mjs \
     --env-path "$MEMEX_ENV_FILE" --home /data --install-root "$PWD" \
     --detect-url --url "$MEMEX_PUBLIC_ORIGIN"
-# Configure writes the canonical origin. An exported URL would override it.
+# Configure writes the canonical origin and database password into MEMEX_ENV_FILE.
 unset MEMEX_PUBLIC_ORIGIN
+unset POSTGRES_PASSWORD
 
 if [[ "$external_postgres" == true ]]; then
     pg_ready=false

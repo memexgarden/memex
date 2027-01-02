@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
@@ -10,6 +10,8 @@ const OVERRIDES_URL = new URL(
   "../../../../launcher/service-overrides.mjs",
   import.meta.url,
 ).href;
+const PREPARE_URL = new URL("../../../../launcher/prepare.mjs", import.meta.url)
+  .href;
 const SERVICES_URL = new URL(
   "../../../../launcher/services.mjs",
   import.meta.url,
@@ -117,6 +119,74 @@ it("keeps local postgres and qdrant in self-hosted loopback mode", async () => {
   expect(config.externalServices).toEqual([]);
   expect(registry.has("postgres")).toBe(true);
   expect(registry.has("qdrant")).toBe(true);
+});
+
+it("forwards a custom migrationsDir when preparing against remote Postgres", async () => {
+  const [{ loadLauncherConfig }, { prepareStack }] = await Promise.all([
+    import(/* @vite-ignore */ CONFIG_URL) as Promise<{
+      loadLauncherConfig: (options: {
+        mode: "self-hosted";
+        homeDir: string;
+        envFile: string;
+        repoRoot: string;
+      }) => Promise<Record<string, unknown>>;
+    }>,
+    import(/* @vite-ignore */ PREPARE_URL) as Promise<{
+      prepareStack: (options: {
+        config: Record<string, unknown>;
+        migrationsDir: string;
+        skipRealtime: boolean;
+        log: (line: string) => void;
+      }) => Effect.Effect<void>;
+    }>,
+  ]);
+  const root = await mkdtemp(path.join(tmpdir(), "memex-remote-prepare-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const fakeRepo = path.join(root, "repo");
+  const homeDir = path.join(root, "home");
+  const customMigrationsDir = path.join(root, "custom-migrations");
+  const capturedPath = path.join(root, "captured-migrations-dir.txt");
+  await mkdir(path.join(fakeRepo, "server/scripts/database"), {
+    recursive: true,
+  });
+  await mkdir(homeDir, { recursive: true });
+  await mkdir(customMigrationsDir, { recursive: true });
+  await writeFile(
+    path.join(fakeRepo, "server/scripts/database/migrate.mjs"),
+    `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(capturedPath)}, process.env.MEMEX_MIGRATIONS_DIR ?? "");
+`,
+  );
+  const envFile = path.join(homeDir, "memex.env");
+  await writeFile(
+    envFile,
+    [
+      `JWT_SECRET=${"a".repeat(48)}`,
+      "SERVICE_ROLE_KEY=test-service-role-key",
+      "ANON_KEY=test-anon-key",
+      "POSTGRES_HOST=postgres",
+      "POSTGRES_PORT=5432",
+      "POSTGRES_PASSWORD=test-postgres-password",
+      "QDRANT_URL=http://qdrant:6333",
+      "QDRANT_API_KEY=test-qdrant-api-key",
+      "MEMEX_PUBLIC_ORIGIN=https://memex.example.com",
+    ].join("\n"),
+  );
+  const config = await loadLauncherConfig({
+    mode: "self-hosted",
+    homeDir,
+    envFile,
+    repoRoot: fakeRepo,
+  });
+  await Effect.runPromise(
+    prepareStack({
+      config,
+      migrationsDir: customMigrationsDir,
+      skipRealtime: true,
+      log: () => undefined,
+    }),
+  );
+  expect(await readFile(capturedPath, "utf8")).toBe(customMigrationsDir);
 });
 
 it("never marks local development services as external", async () => {

@@ -105,8 +105,9 @@ docker compose up -d --wait
 docker compose exec memex bin/memex setup
 ```
 
-Enable automatic updates or click **Install update** in **Settings > Admin**
-without routine shell commands. Keep the same directory and project name.
+Click **Install update** in **Settings > Admin** (or enable automatic updates
+in the update prompt) without routine shell commands. Keep the same directory
+and project name.
 The named volumes hold your database, search index, files, settings and
 credentials. **Deleting the volumes deletes the instance.** See
 [Docker backups and updates](client/touchpoints/self-hosting/release.md#docker-backups-and-updates)

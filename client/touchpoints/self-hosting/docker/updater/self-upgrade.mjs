@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   buildReplacementContainerSpec,
   createDockerClient,
+  DockerApiError,
 } from "./docker-client.mjs";
 
 export async function runSelfUpgrade({
@@ -12,7 +13,10 @@ export async function runSelfUpgrade({
   delayMs = 1_000,
 }) {
   if (!targetContainerId || !targetImage) {
-    throw new Error("Usage: self-upgrade.mjs <updater-container-id> <image>");
+    throw new DockerApiError(
+      "invalid_arguments",
+      "Self-upgrade requires a target container ID and pinned image",
+    );
   }
   const current = await docker.inspectContainer(targetContainerId);
   const originalName = current.Name.replace(/^\/+/, "");
@@ -53,9 +57,11 @@ async function main() {
 
 if (import.meta.main) {
   main().catch((error) => {
-    process.stderr.write(
-      `[memex-updater:self-upgrade] ${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    const safeMessage =
+      error instanceof DockerApiError
+        ? `${error.code}: ${error.message}`
+        : "self_upgrade_failed";
+    process.stderr.write(`[memex-updater:self-upgrade] ${safeMessage}\n`);
     process.exitCode = 1;
   });
 }

@@ -25,6 +25,13 @@ if [[ ${1:-} == postgres ]]; then
     pg_tuning_args=()
     append_pg_mb_arg MEMEX_PERF_PG_SHARED_BUFFERS_MB shared_buffers
     append_pg_mb_arg MEMEX_PERF_PG_EFFECTIVE_CACHE_SIZE_MB effective_cache_size
+    if [[ -n ${POSTGRES_DB:-} && ${POSTGRES_DB} != postgres ]]; then
+        if [[ ! ${POSTGRES_DB} =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]; then
+            echo "POSTGRES_DB must be a valid identifier (got '${POSTGRES_DB}')." >&2
+            exit 1
+        fi
+        pg_tuning_args+=(-c "cron.database_name=${POSTGRES_DB}")
+    fi
     if (( ${#pg_tuning_args[@]} > 0 )); then
         set -- "$@" "${pg_tuning_args[@]}"
     fi

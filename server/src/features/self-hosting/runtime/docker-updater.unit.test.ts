@@ -19,6 +19,10 @@ const MANIFEST_URL = new URL(
   "../../../../../client/touchpoints/self-hosting/docker/updater/manifest.mjs",
   import.meta.url,
 ).href;
+const SELF_UPGRADE_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/self-upgrade.mjs",
+  import.meta.url,
+).href;
 
 interface UpdateStatus {
   state: string;
@@ -40,18 +44,24 @@ interface UpdaterEngine {
 }
 
 async function loadUpdaterModules() {
-  const [{ createUpdaterEngine }, { readUpdaterTrust }] = await Promise.all([
-    import(/* @vite-ignore */ ENGINE_URL) as Promise<{
-      createUpdaterEngine: (options: Record<string, unknown>) => UpdaterEngine;
-    }>,
-    import(/* @vite-ignore */ MANIFEST_URL) as Promise<{
-      readUpdaterTrust: (
-        dir: string,
-        env: Record<string, string>,
-      ) => Record<string, unknown>;
-    }>,
-  ]);
-  return { createUpdaterEngine, readUpdaterTrust };
+  const [{ createUpdaterEngine }, { readUpdaterTrust }, { runSelfUpgrade }] =
+    await Promise.all([
+      import(/* @vite-ignore */ ENGINE_URL) as Promise<{
+        createUpdaterEngine: (
+          options: Record<string, unknown>,
+        ) => UpdaterEngine;
+      }>,
+      import(/* @vite-ignore */ MANIFEST_URL) as Promise<{
+        readUpdaterTrust: (
+          dir: string,
+          env: Record<string, string>,
+        ) => Record<string, unknown>;
+      }>,
+      import(/* @vite-ignore */ SELF_UPGRADE_URL) as Promise<{
+        runSelfUpgrade: (input: Record<string, unknown>) => Promise<void>;
+      }>,
+    ]);
+  return { createUpdaterEngine, readUpdaterTrust, runSelfUpgrade };
 }
 
 it("replaces only changed memex container while keeping postgres and qdrant running", async () => {
@@ -157,7 +167,51 @@ it("stops before replacing containers when the pre-migration backup fails", asyn
 
   const status = await engine.executeUpdate({ requestedVersion: "1.1.0" });
   expect(status.state).toBe("failed");
-  expect(status.error).toMatch(/Pre-migration backup failed/);
+  expect(status.error).toBe("Pre-migration backup failed (exit 1)");
+  expect(status.error).not.toContain("disk full");
+  expect(docker.actions).not.toContain("stop:memex-memex-1");
+});
+
+it("aborts before stopping any container when an image pull fails to verify locally", async () => {
+  const { createUpdaterEngine, readUpdaterTrust } = await loadUpdaterModules();
+  const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-pull-fail-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const { publicKeyPem, signManifest } = createTrustFixture();
+  await writeFile(path.join(dir, "release-public-key.pem"), publicKeyPem);
+
+  const manifestDoc = signManifest({
+    schemaVersion: 1,
+    channel: "stable",
+    generatedAt: "2027-01-02T00:00:00.000Z",
+    releases: [makeRelease({ version: "1.1.0", schemaVersion: 2 })],
+  });
+  const targetMemex = `ghcr.io/memexgarden/memex@sha256:${DIGEST_B}`;
+  const docker = createFakeDocker({ failPullForImage: targetMemex });
+  const trust = readUpdaterTrust(dir, {
+    MEMEX_RELEASE_KEY_ID: "test-key",
+    MEMEX_SCHEMA_VERSION: "1",
+    MEMEX_RELEASE_MANIFEST_URL: "https://memex.garden/self-hosted-stable.json",
+  });
+  const engine = createUpdaterEngine({
+    docker,
+    trust,
+    stateDir: path.join(dir, "state"),
+    projectName: "memex",
+    selfContainerId: docker.updaterId,
+    readinessTimeoutMs: 5_000,
+    fetchFn: async (input: string | URL) =>
+      String(input).includes("self-hosted-stable.json")
+        ? new Response(JSON.stringify(manifestDoc), { status: 200 })
+        : new Response(
+            JSON.stringify({ serverVersion: "1.0.0", schemaVersion: 1 }),
+            { status: 200 },
+          ),
+    log: () => undefined,
+  });
+
+  const status = await engine.executeUpdate({ requestedVersion: "1.1.0" });
+  expect(status.state).toBe("failed");
+  expect(status.error).toMatch(/unavailable after pull/);
   expect(docker.actions).not.toContain("stop:memex-memex-1");
 });
 
@@ -244,7 +298,8 @@ it("rolls back automatically when data remains compatible, and stops with recove
 });
 
 it("spawns the self-upgrade helper and reconciles completion on startup without repeating the update", async () => {
-  const { createUpdaterEngine, readUpdaterTrust } = await loadUpdaterModules();
+  const { createUpdaterEngine, readUpdaterTrust, runSelfUpgrade } =
+    await loadUpdaterModules();
   const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-self-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const { publicKeyPem, signManifest } = createTrustFixture();
@@ -263,7 +318,10 @@ it("spawns the self-upgrade helper and reconciles completion on startup without 
     ],
   });
   let liveVersion = "1.0.0";
-  const docker = createFakeDocker();
+  const docker = createFakeDocker({
+    updaterHostSocket: "/run/podman/podman.sock",
+    updaterSecurityOpt: ["label=disable"],
+  });
   const origStart = docker.startContainer.bind(docker);
   docker.startContainer = async (id: string) => {
     await origStart(id);
@@ -277,6 +335,15 @@ it("spawns the self-upgrade helper and reconciles completion on startup without 
     MEMEX_RELEASE_MANIFEST_URL: "https://memex.garden/self-hosted-stable.json",
   });
   const stateDir = path.join(dir, "state");
+  const fetchFn = async (input: string | URL) =>
+    String(input).includes("self-hosted-stable.json")
+      ? new Response(JSON.stringify(manifestDoc), { status: 200 })
+      : String(input).includes("/readyz")
+        ? new Response(JSON.stringify({ ok: true }), { status: 200 })
+        : new Response(
+            JSON.stringify({ serverVersion: liveVersion, schemaVersion: 1 }),
+            { status: 200 },
+          );
   const engine = createUpdaterEngine({
     docker,
     trust,
@@ -284,15 +351,7 @@ it("spawns the self-upgrade helper and reconciles completion on startup without 
     projectName: "memex",
     selfContainerId: docker.updaterId,
     readinessTimeoutMs: 5_000,
-    fetchFn: async (input: string | URL) =>
-      String(input).includes("self-hosted-stable.json")
-        ? new Response(JSON.stringify(manifestDoc), { status: 200 })
-        : String(input).includes("/readyz")
-          ? new Response(JSON.stringify({ ok: true }), { status: 200 })
-          : new Response(
-              JSON.stringify({ serverVersion: liveVersion, schemaVersion: 1 }),
-              { status: 200 },
-            ),
+    fetchFn,
     log: () => undefined,
   });
 
@@ -301,15 +360,40 @@ it("spawns the self-upgrade helper and reconciles completion on startup without 
   });
   expect(beforeRestart.state).toBe("running");
   expect(beforeRestart.phase).toBe("replacing_updater");
-  expect(docker.actions.some((entry) => entry.includes("self-upgrade"))).toBe(
-    true,
+  const helper = docker.createdSpecs.find((entry) =>
+    entry.name.includes("self-upgrade"),
   );
+  expect(helper).toBeDefined();
+  expect(helper?.spec.HostConfig?.Binds).toEqual([
+    "/run/podman/podman.sock:/var/run/docker.sock",
+  ]);
+  expect(helper?.spec.HostConfig?.SecurityOpt).toEqual(["label=disable"]);
 
-  // Simulate the new updater image starting up.
-  const self = docker.containers.get(docker.updaterId)!;
-  self.Config.Image = `ghcr.io/memexgarden/memex-updater@sha256:${DIGEST_UP_NEW}`;
-  self.Image = `img-ghcr.io/memexgarden/memex-updater@sha256:${DIGEST_UP_NEW}`;
-  const reconciled = await engine.reconcileOnStartup();
+  const [, targetContainerId, targetImage] = helper?.spec.Cmd ?? [];
+  await runSelfUpgrade({
+    docker,
+    targetContainerId,
+    targetImage,
+    delayMs: 0,
+  });
+  const replacedUpdater = [...docker.containers.values()].find(
+    (entry) =>
+      entry.Config.Labels["com.docker.compose.service"] === "updater" &&
+      entry.Id !== docker.updaterId,
+  );
+  expect(replacedUpdater?.Config.Image).toBe(targetImage);
+
+  const restartedEngine = createUpdaterEngine({
+    docker,
+    trust,
+    stateDir,
+    projectName: "memex",
+    selfContainerId: replacedUpdater!.Id,
+    readinessTimeoutMs: 5_000,
+    fetchFn,
+    log: () => undefined,
+  });
+  const reconciled = await restartedEngine.reconcileOnStartup();
   expect(reconciled.state).toBe("complete");
   expect(reconciled.pendingUpdaterImage).toBeNull();
 });

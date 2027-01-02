@@ -58,12 +58,20 @@ export function isSettingExternal(
   return setting.restartServices.every((service) => externalSet.has(service));
 }
 
+const DOCKER_ENV_EXTERNAL_SETTING_IDS = new Set([
+  "pgSharedBuffersMb",
+  "pgEffectiveCacheSizeMb",
+  "qdrantMemoryLimitMb",
+]);
+
 export function formatSettingRestartText(
   setting: MemexPerformanceSettingDefinition,
   externalServices?: string[],
 ): string {
   if (isSettingExternal(setting, externalServices)) {
-    return "Set in .env (applies on docker compose up -d)";
+    return DOCKER_ENV_EXTERNAL_SETTING_IDS.has(setting.id)
+      ? "Set in .env (applies on docker compose up -d)"
+      : "Managed by the external container configuration";
   }
   const externalSet = new Set(externalServices ?? []);
   const localServices = setting.restartServices.filter(

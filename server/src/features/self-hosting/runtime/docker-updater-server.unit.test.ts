@@ -15,6 +15,10 @@ import {
   makeRelease,
 } from "./test-docker-updater";
 
+const DOCKER_CLIENT_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/docker-client.mjs",
+  import.meta.url,
+).href;
 const MANIFEST_URL = new URL(
   "../../../../../client/touchpoints/self-hosting/docker/updater/manifest.mjs",
   import.meta.url,
@@ -31,34 +35,61 @@ const SERVER_URL = new URL(
   "../../../../../client/touchpoints/self-hosting/docker/updater/server.mjs",
   import.meta.url,
 ).href;
+const OPS_CLIENT_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/ops/docker-updater-client.mjs",
+  import.meta.url,
+).href;
 
 async function loadModules() {
-  const [manifest, secrets, selfUpgrade, server] = await Promise.all([
-    import(/* @vite-ignore */ MANIFEST_URL) as Promise<{
-      readUpdaterTrust: (
-        dir: string,
-        env: Record<string, string>,
-      ) => Record<string, unknown>;
-      selectSignedDockerRelease: (input: Record<string, unknown>) => unknown;
-      validateUpdateRequestBody: (
-        body: Record<string, unknown>,
-        instanceId: string,
-      ) => unknown;
-    }>,
-    import(/* @vite-ignore */ SECRETS_URL) as Promise<{
-      ensureContainerSecrets: (input: {
-        secretsDir: string;
-        env: Record<string, string>;
-      }) => Promise<{ qdrantApiKey: string; postgresPassword: string }>;
-    }>,
-    import(/* @vite-ignore */ SELF_UPGRADE_URL) as Promise<{
-      runSelfUpgrade: (input: Record<string, unknown>) => Promise<void>;
-    }>,
-    import(/* @vite-ignore */ SERVER_URL) as Promise<{
-      createUpdaterServer: (input: Record<string, unknown>) => Server;
-    }>,
-  ]);
-  return { ...manifest, ...secrets, ...selfUpgrade, ...server };
+  const [dockerClient, manifest, secrets, selfUpgrade, server, opsClient] =
+    await Promise.all([
+      import(/* @vite-ignore */ DOCKER_CLIENT_URL) as Promise<{
+        buildReplacementContainerSpec: (
+          inspected: Record<string, unknown>,
+          targetImage: string,
+        ) => Record<string, unknown>;
+      }>,
+      import(/* @vite-ignore */ MANIFEST_URL) as Promise<{
+        readUpdaterTrust: (
+          dir: string,
+          env: Record<string, string>,
+        ) => Record<string, unknown>;
+        selectSignedDockerRelease: (input: Record<string, unknown>) => unknown;
+        validateUpdateRequestBody: (
+          body: Record<string, unknown>,
+          instanceId: string,
+        ) => unknown;
+      }>,
+      import(/* @vite-ignore */ SECRETS_URL) as Promise<{
+        ensureContainerSecrets: (input: {
+          secretsDir: string;
+          env: Record<string, string>;
+        }) => Promise<{ qdrantApiKey: string; postgresPassword: string }>;
+      }>,
+      import(/* @vite-ignore */ SELF_UPGRADE_URL) as Promise<{
+        runSelfUpgrade: (input: Record<string, unknown>) => Promise<void>;
+      }>,
+      import(/* @vite-ignore */ SERVER_URL) as Promise<{
+        createUpdaterServer: (input: Record<string, unknown>) => Server;
+        resolveProjectIdentity: (
+          docker: Record<string, unknown>,
+          options?: { env?: Record<string, string>; hostname?: string },
+        ) => Promise<{ selfContainerId: string | null; projectName: string }>;
+      }>,
+      import(/* @vite-ignore */ OPS_CLIENT_URL) as Promise<{
+        syncDockerUpdateRequest: (
+          input: Record<string, unknown>,
+        ) => Promise<{ done: boolean; failed: boolean }>;
+      }>,
+    ]);
+  return {
+    ...dockerClient,
+    ...manifest,
+    ...secrets,
+    ...selfUpgrade,
+    ...server,
+    ...opsClient,
+  };
 }
 
 it("rejects untrusted signatures, arbitrary request fields, and unpinned image tags", async () => {
@@ -192,4 +223,79 @@ it("authenticates HTTP status and update requests and replaces the updater via s
     }),
   });
   expect(rejected.status).toBe(400);
+});
+
+it("preserves Qdrant Cmd during replacement, requires verified project identity, and retries failed updates on a new request", async () => {
+  const {
+    buildReplacementContainerSpec,
+    createUpdaterServer,
+    resolveProjectIdentity,
+    syncDockerUpdateRequest,
+  } = await loadModules();
+  const docker = createFakeDocker();
+  const qdrant = [...docker.containers.values()].find(
+    (entry) => entry.Config.Labels["com.docker.compose.service"] === "qdrant",
+  )!;
+  const qdrantSpec = buildReplacementContainerSpec(
+    qdrant as unknown as Record<string, unknown>,
+    `qdrant/qdrant@sha256:${DIGEST_QD}`,
+  );
+  expect(qdrantSpec.Cmd).toEqual([
+    "./entrypoint.sh",
+    "--config-path",
+    "/run/memex-secrets/qdrant-config.yaml",
+  ]);
+  expect(qdrantSpec.Hostname).toBeUndefined();
+
+  await expect(
+    resolveProjectIdentity(docker, { env: {}, hostname: "missing-container" }),
+  ).rejects.toThrow(/Compose project identity/);
+  await expect(
+    resolveProjectIdentity(docker, {
+      env: { MEMEX_COMPOSE_PROJECT: "other-project" },
+      hostname: docker.updaterId,
+    }),
+  ).rejects.toThrow(/does not match/);
+
+  let startedWithRequestId: string | null = null;
+  const server = createUpdaterServer({
+    token: "secret-token",
+    expectedInstanceId: "inst-1",
+    engine: {
+      isRunning: () => false,
+      getStatus: async () => ({
+        state: "failed",
+        toVersion: "1.1.0",
+        requestId: "2027-01-02T00:00:00.000Z",
+        error: "Pre-migration backup failed (exit 1)",
+      }),
+      startUpdate: ({ requestId }: { requestId: string | null }) => {
+        startedWithRequestId = requestId;
+        return { started: true, promise: Promise.resolve() };
+      },
+    },
+  });
+  onTestFinished(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const retryResult = await syncDockerUpdateRequest({
+    operationsEnv: {
+      MEMEX_UPDATER_URL: baseUrl,
+      MEMEX_UPDATER_TOKEN: "secret-token",
+      MEMEX_INSTANCE_ID: "inst-1",
+    },
+    request: {
+      instanceId: "inst-1",
+      requestedAt: "2027-01-02T01:00:00.000Z",
+      release: { version: "1.1.0" },
+    },
+    stateRoot: "/tmp/unused",
+    atomicJson: async () => undefined,
+    log: () => undefined,
+  });
+  expect(retryResult).toEqual({ done: false, failed: false });
+  expect(startedWithRequestId).toBe("2027-01-02T01:00:00.000Z");
 });

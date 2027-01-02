@@ -54,7 +54,7 @@ export async function ensureContainerSecrets({
     path.join(secretsDir, "qdrant-api-key"),
     {
       overrideValue: env.QDRANT_API_KEY,
-      mode: 0o644,
+      mode: 0o640,
       uid: 0,
       gid: MEMEX_GID,
     },

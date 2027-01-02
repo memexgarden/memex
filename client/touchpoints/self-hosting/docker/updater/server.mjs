@@ -4,7 +4,11 @@ import os from "node:os";
 import process from "node:process";
 import { createDockerClient } from "./docker-client.mjs";
 import { createUpdaterEngine } from "./engine.mjs";
-import { readUpdaterTrust, validateUpdateRequestBody } from "./manifest.mjs";
+import {
+  ManifestError,
+  readUpdaterTrust,
+  validateUpdateRequestBody,
+} from "./manifest.mjs";
 import { ensureContainerSecrets } from "./secrets.mjs";
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -39,7 +43,9 @@ function readJsonBody(request) {
       length += chunk.length;
       if (length > MAX_BODY_BYTES) {
         request.destroy();
-        reject(new Error("Request body is too large"));
+        reject(
+          new ManifestError("body_too_large", "Request body is too large"),
+        );
         return;
       }
       chunks.push(chunk);
@@ -53,10 +59,12 @@ function readJsonBody(request) {
       try {
         resolve(JSON.parse(text));
       } catch {
-        reject(new Error("Invalid JSON request body"));
+        reject(new ManifestError("invalid_json", "Invalid JSON request body"));
       }
     });
-    request.on("error", reject);
+    request.on("error", () => {
+      reject(new ManifestError("body_read_failed", "Could not read request"));
+    });
   });
 }
 
@@ -89,6 +97,7 @@ export function createUpdaterServer({
         const validated = validateUpdateRequestBody(body, expectedInstanceId);
         const { started } = engine.startUpdate({
           requestedVersion: validated.version,
+          requestId: validated.requestId,
         });
         const status = await engine.getStatus();
         writeJson(response, started ? 202 : 200, {
@@ -100,31 +109,60 @@ export function createUpdaterServer({
       }
       writeJson(response, 404, { error: "not_found" });
     } catch (error) {
-      writeJson(response, 400, {
-        error: "bad_request",
-        message: error instanceof Error ? error.message : String(error),
+      if (error instanceof ManifestError) {
+        writeJson(response, 400, {
+          error: error.code,
+          message: error.message,
+        });
+        return;
+      }
+      writeJson(response, 500, {
+        error: "internal_error",
+        message: "Updater request failed",
       });
     }
   });
 }
 
-async function resolveProjectIdentity(docker) {
-  const explicitProject = process.env.MEMEX_COMPOSE_PROJECT?.trim();
-  const hostname = os.hostname();
+export async function resolveProjectIdentity(
+  docker,
+  { env = process.env, hostname = os.hostname() } = {},
+) {
+  const explicitProject = env.MEMEX_COMPOSE_PROJECT?.trim() || "";
   try {
     const self = await docker.inspectContainer(hostname);
+    const labelProject =
+      self?.Config?.Labels?.["com.docker.compose.project"]?.trim() || "";
+    if (explicitProject && labelProject && explicitProject !== labelProject) {
+      throw new Error(
+        "MEMEX_COMPOSE_PROJECT does not match the updater container project label",
+      );
+    }
+    const projectName = explicitProject || labelProject;
+    if (!projectName) {
+      throw new Error("Updater container is missing a Compose project label");
+    }
     return {
       selfContainerId: self.Id,
-      projectName:
-        explicitProject ||
-        self.Config?.Labels?.["com.docker.compose.project"] ||
-        "memex",
+      projectName,
     };
-  } catch {
-    return {
-      selfContainerId: null,
-      projectName: explicitProject || "memex",
-    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes("does not match") ||
+        error.message.includes("missing a Compose project label"))
+    ) {
+      throw error;
+    }
+    if (explicitProject) {
+      return {
+        selfContainerId: null,
+        projectName: explicitProject,
+      };
+    }
+    throw new Error(
+      "Could not verify the updater Compose project identity from Docker or MEMEX_COMPOSE_PROJECT",
+    );
   }
 }
 
@@ -174,7 +212,7 @@ async function main() {
 if (import.meta.main) {
   main().catch((error) => {
     process.stderr.write(
-      `[memex-updater] Startup failed: ${error instanceof Error ? error.message : String(error)}\n`,
+      `[memex-updater] Startup failed: ${error instanceof Error ? error.name : "error"}\n`,
     );
     process.exitCode = 1;
   });

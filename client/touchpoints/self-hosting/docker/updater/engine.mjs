@@ -3,11 +3,32 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   buildReplacementContainerSpec,
   containerMatchesImage,
+  DockerApiError,
 } from "./docker-client.mjs";
-import { selectSignedDockerRelease } from "./manifest.mjs";
+import { ManifestError, selectSignedDockerRelease } from "./manifest.mjs";
 import { readUpdaterStatus, writeUpdaterStatus } from "./state.mjs";
 
 const SERVICE_REPLACE_ORDER = ["postgres", "qdrant", "memex"];
+
+class UpdaterError extends Error {
+  constructor(code, message, { rolledBack = false } = {}) {
+    super(message);
+    this.name = "UpdaterError";
+    this.code = code;
+    this.rolledBack = rolledBack;
+  }
+}
+
+function toSafeFailureMessage(error) {
+  if (
+    error instanceof UpdaterError ||
+    error instanceof DockerApiError ||
+    error instanceof ManifestError
+  ) {
+    return error.message;
+  }
+  return "Unexpected updater error";
+}
 
 function serviceNameOf(container) {
   return container.Labels?.["com.docker.compose.service"] ?? "";
@@ -17,15 +38,56 @@ function cleanContainerName(name) {
   return String(name ?? "").replace(/^\/+/, "");
 }
 
-async function fetchJson(url, { timeoutMs = 15_000, fetchFn = fetch } = {}) {
-  const response = await fetchFn(url, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) {
-    throw new Error(`Request to ${url} failed (${response.status})`);
+function resolveSocketBind(currentUpdater, containerSocketPath) {
+  const mounts = Array.isArray(currentUpdater?.Mounts)
+    ? currentUpdater.Mounts
+    : [];
+  const socketMount = mounts.find(
+    (entry) => entry?.Destination === containerSocketPath && entry?.Source,
+  );
+  if (socketMount) {
+    return `${socketMount.Source}:${containerSocketPath}`;
   }
-  return response.json();
+  const binds = Array.isArray(currentUpdater?.HostConfig?.Binds)
+    ? currentUpdater.HostConfig.Binds
+    : [];
+  const matchingBind = binds.find((entry) => {
+    const parts = String(entry).split(":");
+    return parts.length >= 2 && parts[1] === containerSocketPath;
+  });
+  if (matchingBind) {
+    return matchingBind;
+  }
+  return `${containerSocketPath}:${containerSocketPath}`;
+}
+
+async function fetchManifestJson(url, { timeoutMs = 15_000, fetchFn = fetch }) {
+  let response;
+  try {
+    response = await fetchFn(url, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new UpdaterError(
+      "manifest_fetch_failed",
+      "Could not download the signed release manifest",
+    );
+  }
+  if (!response.ok) {
+    throw new UpdaterError(
+      "manifest_fetch_failed",
+      `Release manifest request failed (HTTP ${response.status})`,
+    );
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new UpdaterError(
+      "manifest_parse_failed",
+      "Release manifest response was not valid JSON",
+    );
+  }
 }
 
 async function waitForMemexVersion({
@@ -35,14 +97,14 @@ async function waitForMemexVersion({
   fetchFn = fetch,
 }) {
   const deadline = Date.now() + timeoutMs;
-  let lastError = "Memex did not become ready";
+  let lastReason = "Memex did not become ready before timeout";
   while (Date.now() < deadline) {
     try {
       const ready = await fetchFn(new URL("/readyz", memexBaseUrl), {
         signal: AbortSignal.timeout(10_000),
       });
       if (!ready.ok) {
-        lastError = `/readyz returned ${ready.status}`;
+        lastReason = `Memex readiness check returned HTTP ${ready.status}`;
         await sleep(2_000);
         continue;
       }
@@ -54,7 +116,7 @@ async function waitForMemexVersion({
         },
       );
       if (!discoveryResponse.ok) {
-        lastError = `discovery returned ${discoveryResponse.status}`;
+        lastReason = `Memex discovery check returned HTTP ${discoveryResponse.status}`;
         await sleep(2_000);
         continue;
       }
@@ -62,13 +124,13 @@ async function waitForMemexVersion({
       if (!expectedVersion || discovery.serverVersion === expectedVersion) {
         return discovery;
       }
-      lastError = `expected version ${expectedVersion}, got ${discovery.serverVersion}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
+      lastReason = "Memex started with a different version than requested";
+    } catch {
+      lastReason = "Could not reach Memex readiness endpoint";
     }
     await sleep(2_000);
   }
-  throw new Error(lastError);
+  throw new UpdaterError("readiness_timeout", lastReason);
 }
 
 export function createUpdaterEngine({
@@ -177,8 +239,9 @@ export function createUpdaterEngine({
       "backup",
     ]);
     if (result.exitCode !== 0) {
-      throw new Error(
-        `Pre-migration backup failed (exit ${result.exitCode}): ${result.output.slice(-500)}`,
+      throw new UpdaterError(
+        "backup_failed",
+        `Pre-migration backup failed (exit ${result.exitCode})`,
       );
     }
     const readMeta = await docker.execInContainer(memexContainer.Id, [
@@ -187,13 +250,25 @@ export function createUpdaterEngine({
       "const fs=require('node:fs'); console.log(fs.readFileSync('/data/state/last-backup.json','utf8'));",
     ]);
     if (readMeta.exitCode !== 0) {
-      throw new Error(
+      throw new UpdaterError(
+        "backup_metadata_unreadable",
         "Could not verify completed pre-migration backup metadata",
       );
     }
-    const metadata = JSON.parse(readMeta.output.trim());
+    let metadata;
+    try {
+      metadata = JSON.parse(readMeta.output.trim());
+    } catch {
+      throw new UpdaterError(
+        "backup_metadata_invalid",
+        "Pre-migration backup metadata is not valid JSON",
+      );
+    }
     if (!metadata?.backupId || !metadata?.completedAt) {
-      throw new Error("Pre-migration backup metadata is incomplete");
+      throw new UpdaterError(
+        "backup_metadata_incomplete",
+        "Pre-migration backup metadata is incomplete",
+      );
     }
     return metadata;
   }
@@ -225,9 +300,10 @@ export function createUpdaterEngine({
         .catch(() => undefined);
       return { id: created.Id, rolledBack: false };
     } catch (error) {
+      const safeReason = toSafeFailureMessage(error);
       if (allowRollback) {
         log(
-          `${service} failed readiness (${error instanceof Error ? error.message : String(error)}); rolling back to previous container`,
+          `${service} failed readiness (${safeReason}); rolling back to previous container`,
         );
         if (created?.Id) {
           await docker.stopContainer(created.Id, 30).catch(() => undefined);
@@ -240,11 +316,11 @@ export function createUpdaterEngine({
         await docker
           .waitContainerHealthy(current.Id, { timeoutMs: readinessTimeoutMs })
           .catch(() => undefined);
-        const rolledBackError = new Error(
-          `${service} failed readiness and was rolled back to the previous image: ${error instanceof Error ? error.message : String(error)}`,
+        throw new UpdaterError(
+          "rolled_back",
+          `${service} failed readiness and was rolled back to the previous image: ${safeReason}`,
+          { rolledBack: true },
         );
-        rolledBackError.rolledBack = true;
-        throw rolledBackError;
       }
       throw error;
     }
@@ -252,6 +328,10 @@ export function createUpdaterEngine({
 
   async function spawnSelfUpgradeHelper(currentUpdater, targetImage) {
     const helperName = `${cleanContainerName(currentUpdater.Name)}-self-upgrade-${Date.now()}`;
+    const socketBind = resolveSocketBind(currentUpdater, docker.socketPath);
+    const securityOpt = Array.isArray(currentUpdater.HostConfig?.SecurityOpt)
+      ? [...currentUpdater.HostConfig.SecurityOpt]
+      : undefined;
     const helperSpec = {
       Image: targetImage,
       Entrypoint: ["node"],
@@ -263,14 +343,18 @@ export function createUpdaterEngine({
       },
       HostConfig: {
         AutoRemove: true,
-        Binds: [`${docker.socketPath}:${docker.socketPath}`],
+        Binds: [socketBind],
+        ...(securityOpt ? { SecurityOpt: securityOpt } : {}),
       },
     };
     const created = await docker.createContainer(helperName, helperSpec);
     await docker.startContainer(created.Id);
   }
 
-  async function executeUpdate({ requestedVersion = null } = {}) {
+  async function executeUpdate({
+    requestedVersion = null,
+    requestId = null,
+  } = {}) {
     const existing = await readUpdaterStatus(stateDir);
     if (
       existing.state === "complete" &&
@@ -294,7 +378,8 @@ export function createUpdaterEngine({
     );
 
     if (!trust.releaseManifestUrl) {
-      throw new Error(
+      throw new UpdaterError(
+        "missing_manifest_url",
         "MEMEX_RELEASE_MANIFEST_URL is not configured on updater",
       );
     }
@@ -302,6 +387,7 @@ export function createUpdaterEngine({
     await save({
       state: "running",
       operationId,
+      requestId,
       phase: "verifying",
       startedAt: new Date().toISOString(),
       completedAt: null,
@@ -324,7 +410,7 @@ export function createUpdaterEngine({
     let migrationsStarted = false;
 
     try {
-      const document = await fetchJson(trust.releaseManifestUrl, {
+      const document = await fetchManifestJson(trust.releaseManifestUrl, {
         timeoutMs: 15_000,
         fetchFn,
       });
@@ -351,7 +437,8 @@ export function createUpdaterEngine({
       const services = await getProjectServices();
       const memexContainer = services.get("memex");
       if (!memexContainer) {
-        throw new Error(
+        throw new UpdaterError(
+          "missing_memex_container",
           `Could not find memex container in Compose project "${projectName}"`,
         );
       }
@@ -399,7 +486,13 @@ export function createUpdaterEngine({
       await save({ phase: "pulling", changedServices });
       for (const service of changedServices) {
         log(`Pulling verified image for ${service}: ${images[service]}`);
-        await docker.pullImage(images[service]);
+        const pulled = await docker.pullImage(images[service]);
+        if (!pulled?.Id) {
+          throw new UpdaterError(
+            "image_pull_failed",
+            `Verified image for ${service} is unavailable after pull`,
+          );
+        }
       }
 
       for (const service of SERVICE_REPLACE_ORDER) {
@@ -452,33 +545,38 @@ export function createUpdaterEngine({
         recovery: null,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const safeMessage = toSafeFailureMessage(error);
       const rolledBack = Boolean(error?.rolledBack);
       const recovery = rolledBack
         ? "The previous memex container was restored automatically. Review container logs before retrying."
         : migrationsStarted
-          ? `Migrations may have started. Do not downgrade memex without restoring backup ${backupId ?? "from /backups"}. Stop memex, restore the database backup, pin the previous MEMEX_IMAGE in .env, and run docker compose up -d.`
+          ? `Migrations may have started. Do not downgrade memex without restoring backup ${backupId ?? "from /backups"}. Pin the previous MEMEX_IMAGE in .env, restore the backup with docker compose run --rm memex node client/touchpoints/self-hosting/ops/runner.mjs restore ${backupId ?? "<backup-id>"}, then run docker compose up -d --wait.`
           : "No database migration ran. Check docker compose logs updater and retry the update.";
       log(
-        `Update failed (${rolledBack ? "rolled back" : "stopped"}): ${message}`,
+        `Update failed (${rolledBack ? "rolled back" : "stopped"}): ${safeMessage}`,
       );
+      if (migrationsStarted) {
+        log(`Recovery guidance (backup ${backupId ?? "unknown"}): ${recovery}`);
+      }
       return await save({
         state: rolledBack ? "rolled_back" : "failed",
         phase: rolledBack ? "rolled_back" : "failed",
         failedAt: new Date().toISOString(),
-        error: message,
+        error: safeMessage,
         recovery,
       });
     }
   }
 
-  function startUpdate({ requestedVersion = null } = {}) {
+  function startUpdate({ requestedVersion = null, requestId = null } = {}) {
     if (activeRun) {
       return { started: false, promise: activeRun };
     }
-    const promise = executeUpdate({ requestedVersion }).finally(() => {
-      activeRun = null;
-    });
+    const promise = executeUpdate({ requestedVersion, requestId }).finally(
+      () => {
+        activeRun = null;
+      },
+    );
     activeRun = promise;
     return { started: true, promise };
   }

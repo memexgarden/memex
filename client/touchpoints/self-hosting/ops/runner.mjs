@@ -161,12 +161,9 @@ function launcherModuleUrl(filename) {
 }
 
 async function resolvePostgresTool(name) {
-  if (
-    operationsEnv.MEMEX_MANAGED_DEPLOYMENT === "true" ||
-    operationsEnv.MEMEX_LAUNCHER_MODE === "railway"
-  ) {
-    return name;
-  }
+  const { usesSystemPostgresTools } =
+    await import("./docker-updater-client.mjs");
+  if (usesSystemPostgresTools(operationsEnv)) return name;
   const { resolveInstalledBinaries } = await import(
     launcherModuleUrl("services.mjs")
   );
@@ -174,8 +171,7 @@ async function resolvePostgresTool(name) {
     cacheDir:
       process.env.MEMEX_LAUNCHER_CACHE_DIR ?? path.join(homeRoot, "programs"),
   });
-  const resolved = await resolveBin("postgres", name, { optional: true });
-  return resolved || name;
+  return resolveBin("postgres", name);
 }
 
 function backupPassphrase() {

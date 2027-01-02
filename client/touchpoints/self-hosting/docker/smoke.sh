@@ -57,7 +57,8 @@ done
 updater_cid=$(compose ps -q updater)
 docker inspect "$updater_cid" --format '{{json .Mounts}}' | grep -Fq 'docker.sock'
 
-# Verify external Qdrant accepts the auto-generated API key from memex-secrets.
+# Verify external Qdrant refuses unauthenticated requests and accepts the auto-generated API key.
+inside sh -ec 'code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 http://qdrant:6333/collections); test "$code" = 401 || test "$code" = 403'
 inside sh -ec 'curl -fsS --max-time 10 -H "api-key: $(cat /run/memex-secrets/qdrant-api-key)" http://qdrant:6333/collections >/dev/null'
 
 pg_cid_before=$(compose ps -q postgres)
@@ -128,7 +129,6 @@ assert.equal((await claim(response.headers.get('set-cookie').split(';')[0])).sta
 assert.equal((await open()).status, 403)
 JS
 
-# Verify updater status endpoint requires bearer auth and accepts valid token.
 inside sh -ec 'test "$(curl -sS -o /dev/null -w "%{http_code}" http://updater:8090/status)" = 401'
 inside sh -ec 'curl -fsS -H "Authorization: Bearer $(cat /run/memex-secrets/updater-token)" http://updater:8090/status | grep -Fq "\"state\""'
 

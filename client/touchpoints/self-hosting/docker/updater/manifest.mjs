@@ -13,13 +13,21 @@ const DEFAULT_ALLOWED_IMAGE_PREFIXES = [
   "docker.io/qdrant/qdrant",
 ];
 
+export class ManifestError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "ManifestError";
+    this.code = code;
+  }
+}
+
 function versionNumber(version) {
   if (typeof version !== "string" || !/^\d+(\.\d+){2,3}$/.test(version)) {
-    throw new Error(`Invalid release version: ${String(version)}`);
+    throw new ManifestError("invalid_version", "Invalid release version");
   }
   const parts = version.split(".").map(Number);
   if (parts.some((value) => value > 65_535)) {
-    throw new Error(`Invalid release version: ${version}`);
+    throw new ManifestError("invalid_version", "Invalid release version");
   }
   if (parts.length === 3) parts.push(0);
   return parts.reduce((result, part) => result * 65_536n + BigInt(part), 0n);
@@ -50,16 +58,25 @@ export function readUpdaterTrust(configDir, env = process.env) {
         },
   );
   if (publicKey.asymmetricKeyType !== "ed25519") {
-    throw new Error("Release verification key must be Ed25519");
+    throw new ManifestError(
+      "invalid_trust_key",
+      "Release verification key must be Ed25519",
+    );
   }
   const releaseKeyId =
     env.MEMEX_RELEASE_KEY_ID?.trim() || metadata.releaseKeyId || "";
   if (!releaseKeyId) {
-    throw new Error("MEMEX_RELEASE_KEY_ID is required");
+    throw new ManifestError(
+      "missing_key_id",
+      "MEMEX_RELEASE_KEY_ID is required",
+    );
   }
   const channel = env.MEMEX_RELEASE_CHANNEL?.trim() || "stable";
   if (channel !== "stable" && channel !== "beta") {
-    throw new Error(`Unsupported release channel: ${channel}`);
+    throw new ManifestError(
+      "invalid_channel",
+      `Unsupported release channel: ${channel}`,
+    );
   }
   const allowedImagePrefixes = (
     env.MEMEX_UPDATER_ALLOWED_IMAGE_PREFIXES?.trim()
@@ -87,7 +104,8 @@ export function readUpdaterTrust(configDir, env = process.env) {
 
 function validatePinnedImage(imageRef, allowedPrefixes, serviceName) {
   if (typeof imageRef !== "string" || !DIGEST_IMAGE_PATTERN.test(imageRef)) {
-    throw new Error(
+    throw new ManifestError(
+      "unpinned_image",
       `Signed release image for ${serviceName} must use a pinned sha256 digest`,
     );
   }
@@ -99,8 +117,9 @@ function validatePinnedImage(imageRef, allowedPrefixes, serviceName) {
       repository.startsWith(`${prefix}/`),
   );
   if (!allowed) {
-    throw new Error(
-      `Signed release image repository ${repository} for ${serviceName} is not trusted`,
+    throw new ManifestError(
+      "untrusted_image",
+      `Signed release image repository for ${serviceName} is not trusted`,
     );
   }
   return imageRef;
@@ -120,7 +139,8 @@ export function selectSignedDockerRelease({
     typeof document.payload !== "string" ||
     typeof document.signature !== "string"
   ) {
-    throw new Error(
+    throw new ManifestError(
+      "invalid_manifest",
       "Expected a signed Memex release manifest with the trusted key ID",
     );
   }
@@ -133,7 +153,10 @@ export function selectSignedDockerRelease({
       Buffer.from(document.signature, "base64url"),
     )
   ) {
-    throw new Error("Invalid release manifest signature");
+    throw new ManifestError(
+      "invalid_signature",
+      "Invalid release manifest signature",
+    );
   }
   const manifest = JSON.parse(bytes.toString("utf8"));
   if (
@@ -141,7 +164,10 @@ export function selectSignedDockerRelease({
     manifest.channel !== trust.channel ||
     !Array.isArray(manifest.releases)
   ) {
-    throw new Error(`Expected a ${trust.channel} release manifest`);
+    throw new ManifestError(
+      "invalid_manifest",
+      `Expected a ${trust.channel} release manifest`,
+    );
   }
 
   const installedNum = versionNumber(currentVersion);
@@ -169,7 +195,10 @@ export function selectSignedDockerRelease({
     selected.protocolVersion < 1 ||
     typeof selected.requiresBackup !== "boolean"
   ) {
-    throw new Error("Signed release metadata is incompatible");
+    throw new ManifestError(
+      "incompatible_release",
+      "Signed release metadata is incompatible",
+    );
   }
   versionNumber(selected.minExtensionVersion);
   versionNumber(selected.recommendedExtensionVersion);
@@ -193,30 +222,59 @@ export function selectSignedDockerRelease({
 
 export function validateUpdateRequestBody(body, expectedInstanceId) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new Error("Update request body must be a JSON object");
+    throw new ManifestError(
+      "invalid_request",
+      "Update request body must be a JSON object",
+    );
   }
-  const allowedKeys = new Set(["operation", "instanceId", "version"]);
+  const allowedKeys = new Set([
+    "operation",
+    "instanceId",
+    "version",
+    "requestId",
+  ]);
   for (const key of Object.keys(body)) {
     if (!allowedKeys.has(key)) {
-      throw new Error(`Unsupported field in update request: ${key}`);
+      throw new ManifestError(
+        "unsupported_field",
+        `Unsupported field in update request: ${key}`,
+      );
     }
   }
   if (body.operation !== "update") {
-    throw new Error("Only update operations are accepted");
+    throw new ManifestError(
+      "unsupported_operation",
+      "Only update operations are accepted",
+    );
   }
   if (
     expectedInstanceId &&
     (typeof body.instanceId !== "string" ||
       body.instanceId !== expectedInstanceId)
   ) {
-    throw new Error("Update request instance ID does not match this stack");
+    throw new ManifestError(
+      "instance_mismatch",
+      "Update request instance ID does not match this stack",
+    );
   }
   if (body.version !== undefined) {
     versionNumber(body.version);
+  }
+  if (
+    body.requestId !== undefined &&
+    (typeof body.requestId !== "string" ||
+      body.requestId.length === 0 ||
+      body.requestId.length > 128)
+  ) {
+    throw new ManifestError(
+      "invalid_request_id",
+      "Update request ID must be a non-empty string up to 128 characters",
+    );
   }
   return {
     operation: "update",
     instanceId: body.instanceId ?? expectedInstanceId ?? null,
     version: body.version ?? null,
+    requestId: body.requestId ?? null,
   };
 }

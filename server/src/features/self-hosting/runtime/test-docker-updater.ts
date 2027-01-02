@@ -14,10 +14,13 @@ export interface FakeContainer {
   Config: {
     Hostname: string;
     Image: string;
+    Cmd?: string[];
+    Entrypoint?: string[];
     Env: string[];
     Labels: Record<string, string>;
   };
   HostConfig: Record<string, unknown>;
+  Mounts?: Array<{ Source: string; Destination: string }>;
   NetworkSettings: {
     Networks: Record<string, unknown>;
   };
@@ -32,6 +35,8 @@ export interface FakeContainer {
 interface CreateContainerSpec {
   Hostname?: string;
   Image: string;
+  Cmd?: string[];
+  Entrypoint?: string[];
   Env?: string[];
   Labels?: Record<string, string>;
   HostConfig?: Record<string, unknown>;
@@ -110,11 +115,18 @@ export function makeRelease({
 export function createFakeDocker({
   backupExitCode = 0,
   failStartForImage = null,
+  failPullForImage = null,
+  updaterHostSocket = "/var/run/docker.sock",
+  updaterSecurityOpt,
 }: {
   backupExitCode?: number;
   failStartForImage?: string | null;
+  failPullForImage?: string | null;
+  updaterHostSocket?: string;
+  updaterSecurityOpt?: string[];
 } = {}) {
   const containers = new Map<string, FakeContainer>();
+  const createdSpecs: Array<{ name: string; spec: CreateContainerSpec }> = [];
   const actions: string[] = [];
   let seq = 1;
 
@@ -125,15 +137,36 @@ export function createFakeDocker({
       Name: `/memex-${service}-1`,
       Image: `img-${image}`,
       Config: {
-        Hostname: service,
+        Hostname: id.slice(0, 12),
         Image: image,
+        ...(service === "qdrant"
+          ? {
+              Cmd: [
+                "./entrypoint.sh",
+                "--config-path",
+                "/run/memex-secrets/qdrant-config.yaml",
+              ],
+            }
+          : {}),
         Env: ["MEMEX_PUBLIC_ORIGIN=https://memex.example.com"],
         Labels: {
           "com.docker.compose.project": "memex",
           "com.docker.compose.service": service,
         },
       },
-      HostConfig: { Binds: [] },
+      HostConfig: {
+        Binds:
+          service === "updater"
+            ? [`${updaterHostSocket}:/var/run/docker.sock`]
+            : [],
+        ...(service === "updater" && updaterSecurityOpt
+          ? { SecurityOpt: updaterSecurityOpt }
+          : {}),
+      },
+      Mounts:
+        service === "updater"
+          ? [{ Source: updaterHostSocket, Destination: "/var/run/docker.sock" }]
+          : [],
       NetworkSettings: {
         Networks: { "memex-internal": { Aliases: [service] } },
       },
@@ -157,6 +190,7 @@ export function createFakeDocker({
   return {
     socketPath: "/var/run/docker.sock",
     actions,
+    createdSpecs,
     updaterId,
     containers,
     async listProjectContainers() {
@@ -176,18 +210,24 @@ export function createFakeDocker({
     },
     async pullImage(imageRef: string) {
       actions.push(`pull:${imageRef}`);
+      if (failPullForImage && imageRef === failPullForImage) {
+        return null;
+      }
       return { Id: `img-${imageRef}`, RepoDigests: [imageRef] };
     },
     async createContainer(name: string, spec: CreateContainerSpec) {
       const id = `new-${name}-${seq++}`;
       actions.push(`create:${name}:${spec.Image}`);
+      createdSpecs.push({ name, spec });
       containers.set(id, {
         Id: id,
         Name: `/${name}`,
         Image: `img-${spec.Image}`,
         Config: {
-          Hostname: spec.Hostname ?? name,
+          Hostname: spec.Hostname ?? id.slice(0, 12),
           Image: spec.Image,
+          ...(spec.Cmd ? { Cmd: spec.Cmd } : {}),
+          ...(spec.Entrypoint ? { Entrypoint: spec.Entrypoint } : {}),
           Env: spec.Env ?? [],
           Labels: spec.Labels ?? {},
         },

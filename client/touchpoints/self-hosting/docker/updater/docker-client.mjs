@@ -1,6 +1,37 @@
 import http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
+export class DockerApiError extends Error {
+  constructor(code, message, { status = null } = {}) {
+    super(message);
+    this.name = "DockerApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function assertPullStreamSucceeded(buffer) {
+  const text = Buffer.isBuffer(buffer)
+    ? buffer.toString("utf8")
+    : String(buffer ?? "");
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed?.error || parsed?.errorDetail) {
+      throw new DockerApiError(
+        "image_pull_failed",
+        "Docker daemon reported an error while pulling the verified image",
+      );
+    }
+  }
+}
+
 export function createDockerClient({
   socketPath = process.env.MEMEX_DOCKER_SOCKET || "/var/run/docker.sock",
   apiVersion = "v1.44",
@@ -46,17 +77,35 @@ export function createDockerClient({
               return;
             }
             reject(
-              new Error(
-                `Docker API ${method} ${route} failed (${status}): ${buffer.toString("utf8").slice(0, 500)}`,
+              new DockerApiError(
+                "docker_api_error",
+                `Docker API ${method} request failed with HTTP ${status}`,
+                { status },
               ),
             );
           });
         },
       );
       req.setTimeout(timeoutMs, () => {
-        req.destroy(new Error(`Docker API ${method} ${route} timed out`));
+        req.destroy(
+          new DockerApiError(
+            "docker_api_timeout",
+            `Docker API ${method} request timed out`,
+          ),
+        );
       });
-      req.on("error", reject);
+      req.on("error", (error) => {
+        if (error instanceof DockerApiError) {
+          reject(error);
+          return;
+        }
+        reject(
+          new DockerApiError(
+            "docker_connection_error",
+            "Could not communicate with the Docker daemon socket",
+          ),
+        );
+      });
       if (payload) req.write(payload);
       req.end();
     });
@@ -94,15 +143,22 @@ export function createDockerClient({
       }
     },
     async pullImage(imageRef) {
-      // Skip network pull when the exact pinned digest is already cached locally.
       const existing = await this.inspectImage(imageRef);
       if (existing?.Id) return existing;
-      await request(
+      const { body } = await request(
         "POST",
         `/images/create?fromImage=${encodeURIComponent(imageRef)}`,
         { timeoutMs: 10 * 60_000, raw: true },
       );
-      return this.inspectImage(imageRef);
+      assertPullStreamSucceeded(body);
+      const pulled = await this.inspectImage(imageRef);
+      if (!pulled?.Id) {
+        throw new DockerApiError(
+          "image_pull_failed",
+          "Verified image was not found locally after pull",
+        );
+      }
+      return pulled;
     },
     async createContainer(name, config) {
       const query = name ? `?name=${encodeURIComponent(name)}` : "";
@@ -122,7 +178,7 @@ export function createDockerClient({
           { timeoutMs: (timeoutSeconds + 30) * 1000 },
         );
       } catch (error) {
-        if (!String(error?.message).includes("(304)")) throw error;
+        if (error?.status !== 304) throw error;
       }
     },
     async renameContainer(id, newName) {
@@ -173,8 +229,9 @@ export function createDockerClient({
         const info = await this.inspectContainer(id);
         const state = info?.State;
         if (!state?.Running && state?.Status !== "created") {
-          throw new Error(
-            `Container ${info?.Name ?? id} exited with status ${state?.ExitCode}`,
+          throw new DockerApiError(
+            "container_exited",
+            `Replacement container exited before becoming healthy (exit ${state?.ExitCode ?? "unknown"})`,
           );
         }
         const health = state?.Health?.Status;
@@ -182,7 +239,10 @@ export function createDockerClient({
         if (!health && state?.Running) return info;
         await sleep(2_000);
       }
-      throw new Error(`Container ${id} did not become healthy before timeout`);
+      throw new DockerApiError(
+        "container_unhealthy",
+        "Replacement container did not become healthy before timeout",
+      );
     },
   };
 }
@@ -210,26 +270,33 @@ function decodeDockerStream(buffer) {
 
 /**
  * Copies the existing container configuration so volumes, networks, ports,
- * memory limits, init, and operator environment variables survive replacement.
+ * command arguments, memory limits, init, and operator environment variables
+ * survive replacement.
  */
 export function buildReplacementContainerSpec(inspected, targetImage) {
   const endpointsConfig = {};
   const networks = inspected.NetworkSettings?.Networks ?? {};
+  const shortId = String(inspected.Id ?? "").slice(0, 12);
   for (const [networkName, networkConfig] of Object.entries(networks)) {
     endpointsConfig[networkName] = {
       Aliases: Array.isArray(networkConfig.Aliases)
-        ? networkConfig.Aliases.filter(
-            (alias) => alias !== inspected.Id.slice(0, 12),
-          )
+        ? networkConfig.Aliases.filter((alias) => alias !== shortId)
         : undefined,
     };
   }
   const hostConfig = { ...inspected.HostConfig };
-  // Docker rejects creating a container with both Binds and redundant empty fields cleanly.
+  const customHostname =
+    inspected.Config.Hostname && inspected.Config.Hostname !== shortId
+      ? inspected.Config.Hostname
+      : undefined;
   const config = {
-    Hostname: inspected.Config.Hostname,
+    ...(customHostname ? { Hostname: customHostname } : {}),
     User: inspected.Config.User,
     Env: inspected.Config.Env,
+    ...(inspected.Config.Cmd ? { Cmd: inspected.Config.Cmd } : {}),
+    ...(inspected.Config.Entrypoint
+      ? { Entrypoint: inspected.Config.Entrypoint }
+      : {}),
     ExposedPorts: inspected.Config.ExposedPorts,
     Image: targetImage,
     WorkingDir: inspected.Config.WorkingDir,
