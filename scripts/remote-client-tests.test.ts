@@ -250,7 +250,7 @@ test("the end of a run keeps the branch of a newer run", async (t) => {
   const result = x.run({ REPLACE_WITH: x.base });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   await x.eventually(
-    () => /:refs\/heads\//.test(x.gitCalls()),
+    () => / :refs\/heads\//.test(x.gitCalls()),
     "the cleanup push finished",
   );
   assert.match(x.remoteBranches(), new RegExp(`^${x.base} `));
