@@ -1,4 +1,5 @@
 import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
+import { StaleAnnotationConflictError } from "@app/common/features/annotations/types";
 import { Effect } from "effect";
 import type { ContentProcessingRequestRow } from "../../content-processing/types";
 import { attempt } from "../../core/utils/attempt";
@@ -215,7 +216,11 @@ export function recordSaveFailure({
   request,
   error,
 }: ResumeParams & { error: unknown }): Effect.Effect<void, unknown> {
-  if (error instanceof ContentEntityNotSavableError) return Effect.void;
+  if (
+    error instanceof ContentEntityNotSavableError ||
+    error instanceof StaleAnnotationConflictError
+  )
+    return Effect.void;
   return attempt(async () => {
     const payload: unknown = request.original_payload;
     assertSaveContentItemReplayPayload(payload);

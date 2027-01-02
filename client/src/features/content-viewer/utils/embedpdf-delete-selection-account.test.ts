@@ -40,8 +40,16 @@ async function setup() {
       userId,
       text,
     });
-    await saveNote(userId, entity);
-    return entity;
+    const updatedAtIso = await saveNote(userId, entity);
+    return {
+      ...entity,
+      ...(updatedAtIso
+        ? {
+            updated_at: Date.parse(updatedAtIso),
+            updated_at_iso: updatedAtIso,
+          }
+        : {}),
+    };
   };
   const notes = {
     onlyHighlight: await storeNote(firstUser.id),
@@ -121,7 +129,13 @@ it("keeps text added to a highlight-only note during confirmation", async () => 
     userId: firstUser.id,
     text: "Added while confirming",
   };
-  const edited = note({ ...edit, referencedIds: [id] });
+  const edited = {
+    ...note({ ...edit, referencedIds: [id] }),
+    updated_at: notes.onlyHighlight.updated_at,
+    ...(notes.onlyHighlight.updated_at_iso
+      ? { updated_at_iso: notes.onlyHighlight.updated_at_iso }
+      : {}),
+  };
   globalLogic.addContentEntitiesToCache([edited]);
   answer.resolve(true);
 

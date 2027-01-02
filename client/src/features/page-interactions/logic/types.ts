@@ -42,6 +42,7 @@ import type {
   AddNoteToContentInput,
   AddNoteToContentOutput,
   PdfSourceStorageReference,
+  SetAnnotationPrivateOutput,
 } from "@app/common/features/page-interactions/handlers/types";
 import type {
   CurrentWindowTabImportPreview,
@@ -393,6 +394,8 @@ export interface PageInteractionsBackgroundRemoteInterface extends BackgroundMod
       "pending" | "running" | "completed" | "failed" | "skipped";
     contentEntityId?: string;
     sourcePageId?: string;
+    annotationUpdatedAt?: number;
+    annotationUpdatedAtIso?: string;
     error?: string;
     /** Set on a finished job whose auto-tagging or summary could not use an AI connection. */
     aiConnectionUnavailable?: ContentProcessingAiConnectionUnavailable[];
@@ -501,12 +504,13 @@ export interface PageInteractionsBackgroundRemoteInterface extends BackgroundMod
     sharedResourceId?: string;
     tag_ids: string[];
     isUpdate: boolean;
+    expectedUpdatedAt?: string | number | null;
   }): Promise<SaveContentOutput | SaveContentReceiptOutput | void>;
   setAnnotationPrivate(params: {
     annotationId: string;
     isPrivate: boolean;
     expectedUserId?: string;
-  }): Promise<void>;
+  }): Promise<SetAnnotationPrivateOutput | void>;
   getSelectorsByEntityIds(params: {
     entityIds: string[];
   }): Promise<Record<string, Record<string, SelectorEntity>>>;

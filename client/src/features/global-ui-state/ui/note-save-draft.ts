@@ -139,6 +139,9 @@ export function captureNoteDraft(
     ...(noteEntity.baseUpdatedAt !== undefined
       ? { baseUpdatedAt: noteEntity.baseUpdatedAt }
       : {}),
+    ...(noteEntity.baseUpdatedAtIso !== undefined
+      ? { baseUpdatedAtIso: noteEntity.baseUpdatedAtIso }
+      : {}),
   };
 }
 

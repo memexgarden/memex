@@ -1,4 +1,7 @@
-import { extractTextFromTiptapJSON } from "@app/common/features/annotations/types";
+import {
+  hasAnnotationRevisionAdvanced,
+  parseUpdatedAtIso,
+} from "@app/common/features/annotations/types";
 import { normalizeUrl } from "@app/common/features/core/utils/url-utils/normalize";
 import { extractReferencesFromTiptapJSON as extractReferencesAndTagsFromTiptapJSON } from "@app/common/features/core/utils/content/extract-references-from-tiptap";
 import {
@@ -128,17 +131,24 @@ function matchesDeterministicSelectorPayload(
 type DraftServerMatch =
   "apply" | "skip-keep" | "mark-matched" | "confirm-remove";
 
+function hasKnownBaseRevision(entry: UnsavedAnnotationSaveEntry): boolean {
+  return (
+    (typeof entry.baseUpdatedAt === "number" &&
+      Number.isFinite(entry.baseUpdatedAt)) ||
+    parseUpdatedAtIso(entry.baseUpdatedAtIso) !== undefined
+  );
+}
+
 function hasServerRevisionAdvance(
   annotation: AnnotationEntity,
   entry: UnsavedAnnotationSaveEntry,
 ): boolean {
-  return (
-    typeof entry.baseUpdatedAt === "number" &&
-    Number.isFinite(entry.baseUpdatedAt) &&
-    typeof annotation.updated_at === "number" &&
-    Number.isFinite(annotation.updated_at) &&
-    annotation.updated_at > entry.baseUpdatedAt
-  );
+  return hasAnnotationRevisionAdvanced({
+    serverUpdatedAt: annotation.updated_at,
+    serverUpdatedAtIso: annotation.updated_at_iso,
+    baseUpdatedAt: entry.baseUpdatedAt,
+    baseUpdatedAtIso: entry.baseUpdatedAtIso,
+  });
 }
 
 function matchesStoredAnnotation(params: {
@@ -147,6 +157,7 @@ function matchesStoredAnnotation(params: {
   resolveStoredEntity: (id: string) => CachedContentEntity | undefined;
   entry: UnsavedAnnotationSaveEntry;
   resolvedReferenceId?: (draftId: string) => string | undefined;
+  ignoreTags?: boolean;
 }): boolean {
   const {
     storedAnnotation,
@@ -154,6 +165,7 @@ function matchesStoredAnnotation(params: {
     resolveStoredEntity,
     entry,
     resolvedReferenceId,
+    ignoreTags = false,
   } = params;
   if (
     entry.noteEntity.user_id &&
@@ -165,12 +177,14 @@ function matchesStoredAnnotation(params: {
   if (Boolean(storedAnnotation.private) !== Boolean(entry.noteEntity.private)) {
     return false;
   }
-  const draftTags = [
-    ...(entry.tag_ids ?? []),
-    ...(entry.noteEntity.tag_ids ?? []),
-  ];
-  if (!sameTagIds(storedAnnotation.tag_ids, draftTags)) {
-    return false;
+  if (!ignoreTags) {
+    const draftTags = [
+      ...(entry.tag_ids ?? []),
+      ...(entry.noteEntity.tag_ids ?? []),
+    ];
+    if (!sameTagIds(storedAnnotation.tag_ids, draftTags)) {
+      return false;
+    }
   }
   const unsavedReferenceByClientId = new Map(
     (Array.isArray(entry.unsavedReferences) ? entry.unsavedReferences : []).map(
@@ -460,7 +474,11 @@ function matchesCurrentStoredNote(params: {
   entry: UnsavedAnnotationSaveEntry;
   serverSnapshot?: RawServerAnnotationSnapshot;
   resolvedReferenceId?: (draftId: string) => string | undefined;
-}): { hasStoredNote: boolean; matches: boolean; storedText: string } {
+}): {
+  hasStoredNote: boolean;
+  matches: boolean;
+  matchesContentAndRelationships: boolean;
+} {
   const { state, entry, serverSnapshot, resolvedReferenceId } = params;
   if (serverSnapshot) {
     const resolveStoredEntity = (id: string) => {
@@ -479,18 +497,20 @@ function matchesCurrentStoredNote(params: {
         ? fromCache
         : undefined;
     };
+    const matchParams = {
+      storedAnnotation: serverSnapshot.annotation,
+      storedRelatedIds: new Set(serverSnapshot.outgoingReferenceIds),
+      resolveStoredEntity,
+      entry,
+      resolvedReferenceId,
+    };
+    const matches = matchesStoredAnnotation(matchParams);
     return {
       hasStoredNote: true,
-      matches: matchesStoredAnnotation({
-        storedAnnotation: serverSnapshot.annotation,
-        storedRelatedIds: new Set(serverSnapshot.outgoingReferenceIds),
-        resolveStoredEntity,
-        entry,
-        resolvedReferenceId,
-      }),
-      storedText: extractTextFromTiptapJSON({
-        content: serverSnapshot.annotation.content,
-      }).trim(),
+      matches,
+      matchesContentAndRelationships:
+        matches ||
+        matchesStoredAnnotation({ ...matchParams, ignoreTags: true }),
     };
   }
   const cachedEntity = state.contentEntities[entry.annotationId];
@@ -500,39 +520,40 @@ function matchesCurrentStoredNote(params: {
     cachedEntity.unsaved === true ||
     ("localSaveFailed" in cachedEntity && cachedEntity.localSaveFailed === true)
   ) {
-    return { hasStoredNote: false, matches: false, storedText: "" };
+    return {
+      hasStoredNote: false,
+      matches: false,
+      matchesContentAndRelationships: false,
+    };
   }
-  return {
-    hasStoredNote: true,
-    matches: matchesStoredAnnotation({
-      storedAnnotation: cachedEntity,
-      storedRelatedIds: getCachedOutgoingReferenceIds({
-        state,
-        cachedEntity,
-        resolvedReferenceId,
-      }),
-      resolveStoredEntity: (id) =>
-        resolveContentEntityByAnyId(
-          { contentEntities: state.contentEntities },
-          id,
-        ),
-      entry,
+  const matchParams = {
+    storedAnnotation: cachedEntity,
+    storedRelatedIds: getCachedOutgoingReferenceIds({
+      state,
+      cachedEntity,
       resolvedReferenceId,
     }),
-    storedText: extractTextFromTiptapJSON({
-      content: cachedEntity.content,
-    }).trim(),
+    resolveStoredEntity: (id: string) =>
+      resolveContentEntityByAnyId(
+        { contentEntities: state.contentEntities },
+        id,
+      ),
+    entry,
+    resolvedReferenceId,
+  };
+  const matches = matchesStoredAnnotation(matchParams);
+  return {
+    hasStoredNote: true,
+    matches,
+    matchesContentAndRelationships:
+      matches || matchesStoredAnnotation({ ...matchParams, ignoreTags: true }),
   };
 }
 
 /**
  * Classifies a backup against raw authenticated server evidence when present,
- * falling back to non-destructive cache comparison otherwise:
- * - `"confirm-remove"`: raw server match and `!isUpdate` or advancing revision.
- * - `"mark-matched"`: raw server match on an edit without `baseUpdatedAt`;
- *   persists `matchedServerUpdatedAt` to preserve the copy without blind Retry.
- * - `"skip-keep"`: already marked, cache-only match, or `updated_at <= baseUpdatedAt`.
- * - `"apply"`: missing or differing annotation, so restore the draft.
+ * falling back to non-destructive cache comparison otherwise. Never applies a
+ * Retry over a newer or ambiguous remote revision.
  */
 export function classifyUnsavedAnnotationDraft(params: {
   state: ReferenceCacheState;
@@ -542,20 +563,27 @@ export function classifyUnsavedAnnotationDraft(params: {
   isMarkedMatched?: boolean;
 }): { match: DraftServerMatch; exposesPreservedCopy: boolean } {
   const { entry, serverSnapshot, isMarkedMatched } = params;
-  const { hasStoredNote, matches, storedText } =
+  const { hasStoredNote, matches, matchesContentAndRelationships } =
     matchesCurrentStoredNote(params);
+  const hasPreservedCopyConflict =
+    hasStoredNote && !matchesContentAndRelationships;
+
   if (isMarkedMatched || entry.matchedServerUpdatedAt !== undefined) {
-    const draftText = extractTextFromTiptapJSON({
-      content: entry.noteEntity.content,
-    }).trim();
     return {
       match: "skip-keep",
-      exposesPreservedCopy:
-        hasStoredNote && !matches && storedText !== draftText,
+      exposesPreservedCopy: hasPreservedCopyConflict,
     };
   }
   if (serverSnapshot) {
-    if (!matches) return { match: "apply", exposesPreservedCopy: false };
+    if (!matches) {
+      const canSafelyRetryUpdate =
+        entry.isUpdate &&
+        hasKnownBaseRevision(entry) &&
+        !hasServerRevisionAdvance(serverSnapshot.annotation, entry);
+      return canSafelyRetryUpdate
+        ? { match: "apply", exposesPreservedCopy: false }
+        : { match: "mark-matched", exposesPreservedCopy: true };
+    }
     if (
       !entry.isUpdate ||
       hasServerRevisionAdvance(serverSnapshot.annotation, entry)
@@ -563,7 +591,7 @@ export function classifyUnsavedAnnotationDraft(params: {
       return { match: "confirm-remove", exposesPreservedCopy: false };
     }
     return {
-      match: entry.baseUpdatedAt === undefined ? "mark-matched" : "skip-keep",
+      match: !hasKnownBaseRevision(entry) ? "mark-matched" : "skip-keep",
       exposesPreservedCopy: false,
     };
   }

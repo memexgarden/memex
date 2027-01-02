@@ -198,3 +198,301 @@ it("keeps a saved note clean when a stale slow-save backup remains after reopeni
   expect(selectIsCurrentPageSaved(reopened.globalLogic.state)).toBe(true);
   expect(await localEntry("memex-unsaved-annotation-saves-v1")).toBeUndefined();
 }, 30_000);
+
+it("prevents retrying a slow note backup A over newer remote revision B while preserving local edits", async () => {
+  const { localArea, localEntry } = createOutbox();
+  const app = await setupSharedReadApp({ localArea });
+  const { firstUser, globalLogic } = app;
+  const server = watchCloudCalls(app);
+  const url = `https://example.com/${crypto.randomUUID()}`;
+  await answerOutside({
+    address: url,
+    body: "<html><body><p>Cross-device slow note page</p></body></html>",
+  });
+  const unsavedPageId = crypto.randomUUID();
+  const noteId = crypto.randomUUID();
+  globalLogic.addContentEntitiesToCache([
+    {
+      ...buildPageEntity(unsavedPageId, { external_id: url }),
+      url,
+      html: "<html><body><p>Cross-device slow note page</p></body></html>",
+      unsaved: true,
+    } as ContentEntity,
+  ]);
+
+  // Browser 1 starts slow save A and closes before waitForStoredNote clears the backup.
+  const statusHold = app.holdNext("get_content_processing_wait_status");
+  await globalLogic.saveNoteToPage(buildNote("Note A"), unsavedPageId, noteId);
+  await statusHold.reached;
+  const capturedBackupA = await localEntry("memex-unsaved-annotation-saves-v1");
+  expect(capturedBackupA).toContain("Note A");
+  await expect
+    .poll(async () =>
+      (await server.saved(firstUser.id)).find(({ id }) => id === noteId),
+    )
+    .toBeDefined();
+  statusHold.release();
+  await expect
+    .poll(() => localEntry("memex-unsaved-annotation-saves-v1"))
+    .toBeUndefined();
+
+  // Device 2 loads Note A and edits it to Note B before Browser 1 reopens.
+  const savedEntities = await server.saved(firstUser.id);
+  const savedPage = savedEntities.find((entity) => entity.type === "web")!;
+  const device2 = await setupGlobalUILogicTest({
+    initialUser: firstUser,
+    modules: app.modules,
+  });
+  device2.globalLogic.addContentEntitiesToCache([
+    buildSavedPage(savedPage.id, url),
+  ]);
+  await device2.globalLogic.loadNotesForContentId(savedPage.id, true);
+  await device2.globalLogic.saveNoteToPage(
+    buildNote("Note B"),
+    savedPage.id,
+    noteId,
+    true,
+  );
+  await expect
+    .poll(
+      async () =>
+        (await server.saved(firstUser.id)).find(({ id }) => id === noteId)
+          ?.metadata?.text,
+    )
+    .toBe("Note B");
+
+  // Browser 1 reopens with backup A still on disk.
+  await localArea.set({
+    "memex-unsaved-annotation-saves-v1": JSON.parse(capturedBackupA!),
+  });
+  const reopened = await setupGlobalUILogicTest({
+    initialUser: firstUser,
+    modules: app.modules,
+  });
+  reopened.globalLogic.addContentEntitiesToCache([
+    buildSavedPage(savedPage.id, url),
+  ]);
+
+  // Even a direct Retry before loading server notes must not overwrite B on the server.
+  const directRetry = await reopened.globalLogic.retryUnsavedAnnotationSaves([
+    noteId,
+  ]);
+  expect(directRetry.succeeded).toEqual([]);
+  const afterDirectRetry = (await server.saved(firstUser.id)).find(
+    ({ id }) => id === noteId,
+  );
+  expect(afterDirectRetry?.metadata?.text).toBe("Note B");
+
+  // Reopen again with backup A and follow normal startup (load drafts, then load server notes).
+  await localArea.set({
+    "memex-unsaved-annotation-saves-v1": JSON.parse(capturedBackupA!),
+  });
+  const reopenedAfterLoad = await setupGlobalUILogicTest({
+    initialUser: firstUser,
+    modules: app.modules,
+  });
+  reopenedAfterLoad.globalLogic.addContentEntitiesToCache([
+    buildSavedPage(savedPage.id, url),
+  ]);
+  await reopenedAfterLoad.globalLogic.loadUnsavedAnnotationSavesFromLocalStorage();
+  await reopenedAfterLoad.globalLogic.loadNotesForContentId(savedPage.id, true);
+
+  expect(
+    reopenedAfterLoad.globalLogic.state.contentEntities[noteId],
+  ).not.toHaveProperty("localSaveFailed");
+  expect(
+    JSON.stringify(reopenedAfterLoad.globalLogic.state.contentEntities[noteId]),
+  ).toContain("Note B");
+  expect(
+    reopenedAfterLoad.globalLogic.state.preservedLocalNoteDraftsById[noteId]
+      ?.text,
+  ).toBe("Note A");
+  expect(
+    await reopenedAfterLoad.globalLogic.retryUnsavedAnnotationSaves([noteId]),
+  ).toEqual({ succeeded: [], failed: [] });
+  const afterLoadRetry = (await server.saved(firstUser.id)).find(
+    ({ id }) => id === noteId,
+  );
+  expect(afterLoadRetry?.metadata?.text).toBe("Note B");
+}, 30_000);
+
+it("blocks retrying an edit backup and a legacy backup over newer remote revision B while keeping local edits accessible", async () => {
+  const { localArea } = createOutbox();
+  const app = await setupSharedReadApp({ localArea });
+  const { firstUser, globalLogic } = app;
+  const server = watchCloudCalls(app);
+  const { note, page, externalId } = await seedOwnNote(app);
+  globalLogic.addContentEntitiesToCache([buildSavedPage(page, externalId)]);
+  await globalLogic.loadNotesForContentId(page, true);
+  const initialNote = globalLogic.state.contentEntities[note]!;
+  expect(typeof initialNote.updated_at).toBe("number");
+
+  // Device 2 advances the server note to Edit B.
+  const device2 = await setupGlobalUILogicTest({
+    initialUser: firstUser,
+    modules: app.modules,
+  });
+  device2.globalLogic.addContentEntitiesToCache([
+    buildSavedPage(page, externalId),
+  ]);
+  await device2.globalLogic.loadNotesForContentId(page, true);
+  await device2.globalLogic.saveNoteToPage(
+    buildNote("Edit B"),
+    page,
+    note,
+    true,
+  );
+  await expect
+    .poll(
+      async () =>
+        (await server.saved(firstUser.id)).find(({ id }) => id === note)
+          ?.metadata?.text,
+    )
+    .toBe("Edit B");
+
+  // Case 1: Stale edit backup A carrying initial baseUpdatedAt cannot overwrite B.
+  const staleEditEntry = {
+    annotationId: note,
+    targetContentId: page,
+    referenceCacheKey: page,
+    noteEntity: {
+      ...initialNote,
+      content: buildNote("Edit A"),
+      unsaved: true,
+      localSaveFailed: true,
+      baseUpdatedAt: initialNote.updated_at,
+      ...(initialNote.updated_at_iso
+        ? { baseUpdatedAtIso: initialNote.updated_at_iso }
+        : {}),
+    },
+    relatedContentIds: [page],
+    unsavedReferences: [],
+    tag_ids: [],
+    isUpdate: true,
+    savedAt: 1,
+    baseUpdatedAt: initialNote.updated_at,
+    ...(initialNote.updated_at_iso
+      ? { baseUpdatedAtIso: initialNote.updated_at_iso }
+      : {}),
+  };
+  await localArea.set({
+    "memex-unsaved-annotation-saves-v1": { entries: [staleEditEntry] },
+  });
+  const browser1 = await setupGlobalUILogicTest({
+    initialUser: firstUser,
+    modules: app.modules,
+  });
+  browser1.globalLogic.addContentEntitiesToCache([
+    buildSavedPage(page, externalId),
+  ]);
+  const staleRetry = await browser1.globalLogic.retryUnsavedAnnotationSaves([
+    note,
+  ]);
+  expect(staleRetry).toEqual({ succeeded: [], failed: [note] });
+  expect(
+    (await server.saved(firstUser.id)).find(({ id }) => id === note)?.metadata
+      ?.text,
+  ).toBe("Edit B");
+  expect(
+    browser1.globalLogic.state.preservedLocalNoteDraftsById[note]?.text,
+  ).toBe("Edit A");
+  expect(
+    JSON.stringify(browser1.globalLogic.state.contentEntities[note]),
+  ).toContain("Edit B");
+  expect(browser1.globalLogic.state.contentEntities[note]).not.toHaveProperty(
+    "localSaveFailed",
+  );
+  // Subsequent Retry is a no-op once marked conflicted.
+  expect(
+    await browser1.globalLogic.retryUnsavedAnnotationSaves([note]),
+  ).toEqual({ succeeded: [], failed: [] });
+
+  // Case 2: Legacy backup without baseUpdatedAt also cannot overwrite B.
+  const legacyEntry = {
+    annotationId: note,
+    targetContentId: page,
+    referenceCacheKey: page,
+    noteEntity: {
+      ...initialNote,
+      content: buildNote("Legacy A"),
+      unsaved: true,
+      localSaveFailed: true,
+    },
+    relatedContentIds: [page],
+    unsavedReferences: [],
+    tag_ids: [],
+    isUpdate: true,
+    savedAt: 2,
+  };
+  await localArea.set({
+    "memex-unsaved-annotation-saves-v1": { entries: [legacyEntry] },
+  });
+  const browser1Legacy = await setupGlobalUILogicTest({
+    initialUser: firstUser,
+    modules: app.modules,
+  });
+  browser1Legacy.globalLogic.addContentEntitiesToCache([
+    buildSavedPage(page, externalId),
+  ]);
+  const legacyRetry =
+    await browser1Legacy.globalLogic.retryUnsavedAnnotationSaves([note]);
+  expect(legacyRetry).toEqual({ succeeded: [], failed: [note] });
+  expect(
+    (await server.saved(firstUser.id)).find(({ id }) => id === note)?.metadata
+      ?.text,
+  ).toBe("Edit B");
+  expect(
+    browser1Legacy.globalLogic.state.preservedLocalNoteDraftsById[note]?.text,
+  ).toBe("Legacy A");
+}, 30_000);
+
+it("saves a follow-up edit cleanly after loading via page notes and toggling privacy on the same device", async () => {
+  const { localArea } = createOutbox();
+  const app = await setupSharedReadApp({ localArea });
+  const { firstUser, globalLogic } = app;
+  const server = watchCloudCalls(app);
+  const { note, page, externalId } = await seedOwnNote(app);
+  globalLogic.addContentEntitiesToCache([buildSavedPage(page, externalId)]);
+
+  await globalLogic.loadNotesForContentId(page, true);
+  const loaded = globalLogic.state.contentEntities[note];
+  expect(loaded?.type).toBe("annotation");
+  expect(loaded?.updated_at_iso).toBeTruthy();
+
+  await globalLogic.setNotePrivate(note, true);
+  const afterPrivacy = globalLogic.state.contentEntities[note];
+  expect(afterPrivacy?.updated_at_iso).toBeTruthy();
+  expect(afterPrivacy?.updated_at_iso).not.toBe(loaded?.updated_at_iso);
+
+  await globalLogic.saveNoteToPage(
+    buildNote("Edited after privacy toggle"),
+    page,
+    note,
+    true,
+  );
+  expect(globalLogic.state.preservedLocalNoteDraftsById).toEqual({});
+  expect(globalLogic.state.contentEntities[note]).not.toHaveProperty(
+    "localSaveFailed",
+  );
+
+  // Toggle privacy again directly after a local save (ProseMirror key order in
+  // cache vs Postgres jsonb key order returned by set_annotation_private).
+  await globalLogic.setNotePrivate(note, false);
+  await globalLogic.saveNoteToPage(
+    buildNote("Edited after second privacy toggle"),
+    page,
+    note,
+    true,
+  );
+  expect(globalLogic.state.preservedLocalNoteDraftsById).toEqual({});
+  expect(globalLogic.state.contentEntities[note]).not.toHaveProperty(
+    "localSaveFailed",
+  );
+  const stored = (await server.saved(firstUser.id)).find(
+    ({ id }) => id === note,
+  );
+  expect(stored?.metadata).toMatchObject({
+    text: "Edited after second privacy toggle",
+  });
+  expect(stored?.metadata?.private).toBeUndefined();
+}, 30_000);

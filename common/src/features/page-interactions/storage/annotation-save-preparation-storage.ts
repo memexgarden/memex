@@ -118,6 +118,7 @@ export type SaveAnnotationWithRelationshipsParams = {
   tag_ids: string[];
   isUpdate: boolean;
   createdAt?: number;
+  expectedUpdatedAt?: string | number | null;
 };
 
 /**

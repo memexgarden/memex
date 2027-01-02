@@ -21,7 +21,7 @@ type Rpc = (name: string, args: Record<string, unknown>) => unknown;
 export function saveAnnotationWithRelationships(
   deps: { db: BackendDatabaseClient; saveAnnotation: SaveAnnotation },
   { closedPageIds, ...params }: SaveAnnotationParams,
-): Effect.Effect<void, unknown> {
+): Effect.Effect<string | undefined, unknown> {
   const { db, saveAnnotation } = deps;
   if (closedPageIds.length === 0) {
     return attemptWrite(() => saveAnnotation(db, params));

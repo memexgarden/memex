@@ -115,6 +115,21 @@ describe("preserved local draft recovery in notes list", () => {
     });
     expect(identicalTextOverrides?.footerHeader).toBeUndefined();
 
+    const nonTextConflictOverrides = getNotesListResultCardOverrides({
+      ...baseParams,
+      entity: {
+        ...noteEntity,
+        content: preservedDraft.content,
+        text: preservedDraft.text,
+      },
+      preservedLocalNoteDraftsById: {
+        "note-1": { ...preservedDraft, hasNonTextConflict: true },
+      },
+      currentUserId: "user-1",
+      viewState: viewLogic.state,
+    });
+    expect(nonTextConflictOverrides?.footerHeader).toBeDefined();
+
     const collapsedOverrides = getNotesListResultCardOverrides({
       ...baseParams,
       currentUserId: "user-1",

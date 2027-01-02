@@ -22,13 +22,13 @@ function withPrivacy(
  * Changes the privacy of a note, its queued save and its draft. Each save
  * replaces the stored privacy, so an older save could make the note public.
  */
-export function setNotePrivacy(
+export function setNotePrivacy<T>(
   deps: PageInteractionsBackgroundDeps,
   params: {
     userId: string;
     annotationId: string;
     isPrivate: boolean;
-    send: Effect.Effect<unknown, unknown>;
+    send: Effect.Effect<T, unknown>;
   },
 ) {
   const { userId, annotationId, isPrivate, send } = params;
@@ -37,7 +37,7 @@ export function setNotePrivacy(
   return withAnnotationWrite(deps, { userId, annotationId }, ([queued]) =>
     Effect.gen(function* () {
       if (queued) yield* queue(withPrivacy(queued, isPrivate));
-      yield* send.pipe(
+      const response = yield* send.pipe(
         Effect.tapError(() =>
           queued
             ? queue(queued).pipe(
@@ -68,6 +68,7 @@ export function setNotePrivacy(
           "page-interactions:update-draft-privacy",
           Cause.squash(updated.cause),
         );
+      return response;
     }),
   );
 }

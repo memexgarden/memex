@@ -109,7 +109,13 @@ export function createContentSaveWorkflow({
         { ...params, deps },
       ),
   });
-  const annotationSave = new AnnotationSaveLogic({ storage });
+  const annotationSave = new AnnotationSaveLogic({
+    storage,
+    services: {
+      backendSentry: services.backendSentry,
+      workOwnership: services.workOwnership,
+    },
+  });
   const urlSave = new UrlSaveLogic({
     storage,
     services,

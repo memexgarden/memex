@@ -312,15 +312,21 @@ describe("reference identity for stored annotation drafts", () => {
       },
     });
 
-    expect(globalLogic.state.contentEntities["note-conflict"]).toMatchObject({
-      localSaveFailed: true,
-    });
-    expect(globalLogic.state.contentEntities["note-url-only"]).toMatchObject({
-      localSaveFailed: true,
-    });
+    for (const id of ["note-conflict", "note-url-only"]) {
+      expect(globalLogic.state.contentEntities[id]).not.toHaveProperty(
+        "localSaveFailed",
+      );
+      expect(globalLogic.state.preservedLocalNoteDraftsById[id]).toMatchObject({
+        text: "PDF note",
+        hasNonTextConflict: true,
+      });
+    }
     expect(globalLogic.state.contentEntities["note-match"]).not.toHaveProperty(
       "localSaveFailed",
     );
+    expect(
+      globalLogic.state.preservedLocalNoteDraftsById["note-match"],
+    ).toBeUndefined();
     expect((await getStored()).map((entry) => entry.annotationId)).toEqual([
       "note-conflict",
       "note-url-only",

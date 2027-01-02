@@ -7895,13 +7895,16 @@ export type Database = {
         Args: {
           p_annotation_id: string;
           p_annotation_metadata: Json;
+          p_expected_updated_at?: string;
+          p_expected_updated_at_ms?: number;
           p_is_update?: boolean;
           p_new_selectors?: Json;
           p_relationships?: Json;
+          p_require_absent?: boolean;
           p_tag_ids?: string[];
           p_user_id: string;
         };
-        Returns: undefined;
+        Returns: string | null;
       };
       save_openrouter_credential: {
         Args: {
@@ -8119,7 +8122,7 @@ export type Database = {
       };
       set_annotation_private: {
         Args: { p_annotation_id: string; p_is_private: boolean };
-        Returns: undefined;
+        Returns: Json;
       };
       set_handoff_approval: {
         Args: { p_approved: boolean; p_handoff_id: string };

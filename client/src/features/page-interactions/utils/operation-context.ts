@@ -32,6 +32,20 @@ export interface PageInteractionsBackgroundDeps extends BackgroundModuleDeps {
       annotationIds: string[];
       pageId?: string;
     }): Effect.Effect<void, unknown>;
+    preserveConflictedDraft?(params: {
+      userId: string;
+      annotationId: string;
+      savedAt: number;
+      targetContentId: string;
+      content: unknown;
+      text?: string;
+      isPrivate?: boolean;
+      tagIds?: string[];
+      relatedContentIds?: string[];
+      isUpdate: boolean;
+      baseUpdatedAt?: number;
+      baseUpdatedAtIso?: string;
+    }): Effect.Effect<void, unknown>;
   };
   browser: PageInteractionsBrowserServiceInterface;
   connection: ConnectionServiceInterface;

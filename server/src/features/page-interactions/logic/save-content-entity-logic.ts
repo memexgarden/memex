@@ -57,6 +57,7 @@ import type {
 import { SaveInsufficientCreditsError } from "@app/common/features/entitlements/types";
 import { isProviderNotConfiguredError } from "@app/common/features/self-hosting/types";
 import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
+import { StaleAnnotationConflictError } from "@app/common/features/annotations/types";
 import {
   ensureSocialProviderConfiguredForSave,
   runBulkImportBatchWithSocialProviderGuard,
@@ -448,6 +449,7 @@ function saveItem(
       error instanceof ContentProcessingPendingError ||
       // The list would show the address of the item of the other account.
       error instanceof ContentEntityNotSavableError ||
+      error instanceof StaleAnnotationConflictError ||
       isProviderNotConfiguredError(error, "social") ||
       !deps.userId ||
       !entityId

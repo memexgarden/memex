@@ -150,6 +150,32 @@ export function runInSaveTurn<A>(params: {
   const { services, work } = params;
   const key = getSaveTurnKey(params.entityData, params.userId);
   if (!key) return work;
+  return runInExclusiveSaveTurn({ key, services, work });
+}
+
+/**
+ * Serializes concurrent updates to one annotation so post-write selector/timestamp
+ * adjustments and reloads do not interleave across requests.
+ */
+export function runInAnnotationSaveTurn<A>(params: {
+  userId: string;
+  annotationId: string;
+  services: SaveTurnServices;
+  work: Effect.Effect<A, unknown>;
+}): Effect.Effect<A, unknown> {
+  return runInExclusiveSaveTurn({
+    key: `save-annotation:${params.userId}:${params.annotationId}`,
+    services: params.services,
+    work: params.work,
+  });
+}
+
+function runInExclusiveSaveTurn<A>(params: {
+  key: string;
+  services: SaveTurnServices;
+  work: Effect.Effect<A, unknown>;
+}): Effect.Effect<A, unknown> {
+  const { key, services, work } = params;
   return Effect.gen(function* () {
     for (let poll = 0; poll < MAX_POLLS; poll += 1) {
       const turn = yield* tryTurn(services, key, Effect.result(work));

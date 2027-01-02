@@ -12,6 +12,7 @@ import type {
 export type GlobalUIOptimisticAnnotationEntity = AnnotationEntity & {
   unsaved: true;
   baseUpdatedAt?: number;
+  baseUpdatedAtIso?: string;
 };
 
 type GlobalUIUnsavedAnnotationSaveEntry = {
@@ -30,6 +31,7 @@ type GlobalUIUnsavedAnnotationSaveEntry = {
   isUpdate: boolean;
   savedAt: number;
   baseUpdatedAt?: number;
+  baseUpdatedAtIso?: string;
   matchedServerUpdatedAt?: number;
 };
 

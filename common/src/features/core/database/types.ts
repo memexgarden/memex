@@ -4,6 +4,8 @@ export interface DBDocument {
   id: string;
   created_at: number;
   updated_at: number;
+  /** Exact server timestamp string (preserves PostgreSQL microsecond precision). */
+  updated_at_iso?: string;
 }
 
 export interface CreateParams<T> {

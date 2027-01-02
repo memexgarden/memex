@@ -7,6 +7,7 @@ import { isRejectedCloudRequest } from "@/features/core/utils/is-rejected-cloud-
 import type { QueuedSaveRequest } from "@/features/save-outbox/storage/types";
 import type { SaveContentFunctionInput } from "@app/common/features/page-interactions/handlers/types";
 import { normalizeFailureMessage } from "./normalize-failure-message";
+import { preserveConflictedOutboxAnnotationDraft } from "./preserve-conflicted-outbox-draft";
 import type {
   OperationContext,
   PageInteractionsBackgroundDeps,
@@ -373,6 +374,19 @@ function replayQueuedSaveRequests({
               request.functionName === "save-content-entity" &&
               isStoredForGood(error);
             if (!isStored && isNonRetryableSaveErrorCode(errorCode)) {
+              yield* preserveConflictedOutboxAnnotationDraft({
+                deps: ctx.deps,
+                userId,
+                annotationId,
+                errorCode,
+                request,
+                onError: (backupError) =>
+                  reportFailure(
+                    ctx.deps,
+                    "page-interactions:preserve-conflicted-draft",
+                    backupError,
+                  ),
+              });
               // Nobody waits for this reply. Deleting the row would lose the save.
               failure = { error, stopRetrying: true, skipErrorReporting: true };
             } else if (!isStored && !rejectedImage) {

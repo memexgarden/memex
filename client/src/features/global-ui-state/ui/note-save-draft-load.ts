@@ -1,5 +1,8 @@
 import { Effect } from "effect";
-import { extractTextFromTiptapJSON } from "@app/common/features/annotations/types";
+import {
+  extractTextFromTiptapJSON,
+  formatPreservedLocalDraftText,
+} from "@app/common/features/annotations/types";
 import { extractReferencesFromTiptapJSON as extractReferencesAndTagsFromTiptapJSON } from "@app/common/features/core/utils/content/extract-references-from-tiptap";
 import type { ContentEntity } from "@app/common/features/page-interactions/types";
 import type { ExtGlobalUIState, PreservedLocalNoteDraft } from "../types";
@@ -23,7 +26,8 @@ function samePreservedDrafts(
       b != null &&
       a.userId === b.userId &&
       a.savedAt === b.savedAt &&
-      a.text === b.text
+      a.text === b.text &&
+      Boolean(a.hasNonTextConflict) === Boolean(b.hasNonTextConflict)
     );
   });
 }
@@ -103,13 +107,29 @@ export function loadAndReconcileUnsavedAnnotationSaves(params: {
         if (!isFresh(entry)) continue;
         const { match, exposesPreservedCopy } = classify(entry);
         if (exposesPreservedCopy && entry.noteEntity.user_id) {
+          const draftText = extractTextFromTiptapJSON({
+            content: entry.noteEntity.content,
+          }).trim();
+          const storedEntity =
+            deps.serverAnnotationSnapshots.get(ownerId, entry.annotationId)
+              ?.annotation ??
+            deps.getState().contentEntities[entry.annotationId];
+          const storedText =
+            storedEntity?.type === "annotation"
+              ? extractTextFromTiptapJSON({
+                  content: storedEntity.content,
+                }).trim()
+              : undefined;
+          const hasNonTextConflict =
+            storedText !== undefined && storedText === draftText;
           preservedDrafts[entry.annotationId] = {
             userId: entry.noteEntity.user_id,
             savedAt: entry.savedAt,
-            text: extractTextFromTiptapJSON({
-              content: entry.noteEntity.content,
-            }).trim(),
+            text: hasNonTextConflict
+              ? formatPreservedLocalDraftText(entry.noteEntity.content)
+              : draftText,
             content: entry.noteEntity.content,
+            ...(hasNonTextConflict ? { hasNonTextConflict: true } : {}),
           };
         }
         if (match === "confirm-remove") {

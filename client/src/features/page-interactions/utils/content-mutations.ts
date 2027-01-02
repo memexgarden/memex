@@ -5,6 +5,7 @@ import type {
   AddNoteToContentInput,
   AddNoteToContentOutput,
   DeleteContentEntityInput,
+  SetAnnotationPrivateOutput,
 } from "@app/common/features/page-interactions/handlers/types";
 import type {
   AnnotationEntity,
@@ -253,14 +254,14 @@ export function setAnnotationPrivate(
     isPrivate: boolean;
     expectedUserId?: string;
   },
-): Promise<void> {
+): Promise<SetAnnotationPrivateOutput> {
   return Effect.runPromise(
     Effect.gen(function* () {
       const { userId, accessToken } = yield* requireWriteAccount(
         ctx.deps,
         expectedUserId,
       );
-      yield* setNotePrivacy(ctx.deps, {
+      return yield* setNotePrivacy(ctx.deps, {
         ...params,
         userId,
         send: Effect.tryPromise({

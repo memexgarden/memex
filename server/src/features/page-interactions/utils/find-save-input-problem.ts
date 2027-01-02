@@ -1,3 +1,4 @@
+import { isValidExpectedUpdatedAt } from "@app/common/features/annotations/types";
 import { findInputProblem } from "./assert-function-input";
 
 const REQUEST_ACTIONS: unknown[] = [
@@ -20,6 +21,14 @@ function findItemProblem(item: unknown): string | null {
     },
   });
   if (problem) return problem;
+
+  const { expectedUpdatedAt } = item as { expectedUpdatedAt?: unknown };
+  if (
+    expectedUpdatedAt !== undefined &&
+    !isValidExpectedUpdatedAt(expectedUpdatedAt)
+  ) {
+    return "expectedUpdatedAt must be null, a finite timestamp, or an ISO date string";
+  }
 
   const { sourcePage } = item as { sourcePage?: unknown };
   if (sourcePage !== undefined) {

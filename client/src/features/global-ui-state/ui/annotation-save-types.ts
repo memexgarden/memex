@@ -26,6 +26,8 @@ export type OptimisticAnnotationEntity = AnnotationEntity & {
   unsaved: true;
   /** Server `updated_at` of the saved note revision this edit started from. */
   baseUpdatedAt?: number;
+  /** Exact server ISO timestamp of the saved note revision this edit started from. */
+  baseUpdatedAtIso?: string;
 };
 
 export type UnsavedAnnotationSaveEntry = {
@@ -44,7 +46,9 @@ export type UnsavedAnnotationSaveEntry = {
   savedAt: number;
   /** Server `updated_at` of the saved note revision this edit started from. */
   baseUpdatedAt?: number;
-  /** Server `updated_at` witnessed when an ambiguous edit backup matched a raw server read. */
+  /** Exact server ISO timestamp of the saved note revision this edit started from. */
+  baseUpdatedAtIso?: string;
+  /** Server `updated_at` witnessed when an ambiguous or conflicted backup stopped retrying. */
   matchedServerUpdatedAt?: number;
 };
 
@@ -68,6 +72,13 @@ export type SaveNoteToPageRequest = {
   options?: SaveNoteToPageOptions;
   /** The local copy of an edit that waits. It outlives an account change. */
   draft?: UnsavedAnnotationSaveEntry;
+  /** Server revision returned by the preceding in-flight save in this queue. */
+  resolvedBaseRevision?: { updatedAt?: number; updatedAtIso?: string };
+  /** Reports the server revision stored by this save for any queued follow-up edit. */
+  onServerRevisionSaved?: (revision: {
+    updatedAt?: number;
+    updatedAtIso?: string;
+  }) => void;
   /** A slow save calls this when a local copy of the text is stored. */
   onDraftKept: (noteId: AnnotationEntity["id"]) => Effect.Effect<void>;
 };

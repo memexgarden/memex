@@ -330,6 +330,9 @@ function getContentEntityByExternalIdEffect(
       user_id: entity.user_id,
       created_at: timestamps.created_at,
       updated_at: timestamps.updated_at,
+      ...(entity.type === "annotation" && timestamps.updated_at_iso
+        ? { updated_at_iso: timestamps.updated_at_iso }
+        : {}),
     } as unknown as ContentEntity);
   });
 }
