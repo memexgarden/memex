@@ -15,9 +15,33 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/memex
+  POSTGRES_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-postgres
+  UPDATER_IMAGE: ghcr.io/${{ github.repository_owner }}/memex-updater
 
 jobs:
+  check-candidate:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Check whether multi-arch candidate images already exist for this tag
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker buildx imagetools inspect "$IMAGE:$TAG" >/dev/null 2>&1 \
+            && docker buildx imagetools inspect "$POSTGRES_IMAGE:$TAG" >/dev/null 2>&1 \
+            && docker buildx imagetools inspect "$UPDATER_IMAGE:$TAG" >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
   image:
+    needs: check-candidate
+    if: ${{ needs.check-candidate.outputs.ready != 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -38,18 +62,22 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: .nvmrc
-      - name: Fetch the signed release and test the image
+      - name: Fetch the signed release and test all four containers
         env:
           MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
           MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
           MEMEX_NATIVE_TAG: ${{ inputs.tag }}
           MEMEX_IMAGE: memex:candidate
+          MEMEX_POSTGRES_IMAGE: memex-postgres:candidate
+          MEMEX_UPDATER_IMAGE: memex-updater:candidate
         run: |
           node scripts/deploy/release/self-hosted.mjs download-docker
           tar -xzf bundle.tar.gz
           docker build --build-context release=bundle -t "$MEMEX_IMAGE" client/touchpoints/self-hosting/docker
+          docker build -t "$MEMEX_POSTGRES_IMAGE" server/services/postgres
+          docker build --build-context release=bundle -f client/touchpoints/self-hosting/docker/updater/Dockerfile -t "$MEMEX_UPDATER_IMAGE" client/touchpoints/self-hosting/docker
           bash client/touchpoints/self-hosting/docker/smoke.sh
-      - name: Push tested architecture
+      - name: Push tested architecture images
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}-${{ matrix.arch }}
@@ -57,8 +85,14 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag memex:candidate "$IMAGE:$TAG"
           docker push "$IMAGE:$TAG"
+          docker tag memex-postgres:candidate "$POSTGRES_IMAGE:$TAG"
+          docker push "$POSTGRES_IMAGE:$TAG"
+          docker tag memex-updater:candidate "$UPDATER_IMAGE:$TAG"
+          docker push "$UPDATER_IMAGE:$TAG"
+
   publish:
-    needs: image
+    needs: [check-candidate, image]
+    if: ${{ !cancelled() && (needs.check-candidate.outputs.ready == 'true' || needs.image.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Refuse a second attempt
@@ -68,8 +102,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          CANDIDATE_READY: ${{ needs.check-candidate.outputs.ready }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           version=${TAG#self-hosted-}
           version=${version%%-*}
-          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+          for repo in "$IMAGE" "$POSTGRES_IMAGE" "$UPDATER_IMAGE"; do
+            if [ "$CANDIDATE_READY" = true ]; then
+              docker buildx imagetools create -t "$repo:$version" -t "$repo:latest" "$repo:$TAG"
+            else
+              docker buildx imagetools create -t "$repo:$version" -t "$repo:latest" "$repo:$TAG-amd64" "$repo:$TAG-arm64"
+            fi
+            docker buildx imagetools inspect "$repo:$version" --format '{{.Manifest.Digest}}' >> "$GITHUB_STEP_SUMMARY"
+          done

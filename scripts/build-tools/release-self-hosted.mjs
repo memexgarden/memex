@@ -320,6 +320,27 @@ if (!["stable", "beta"].includes(releaseChannel)) {
   throw new Error("MEMEX_RELEASE_CHANNEL must be stable or beta");
 }
 
+function parseDockerImages() {
+  const raw = process.env.MEMEX_DOCKER_IMAGES_JSON?.trim();
+  if (!raw) return undefined;
+  const parsed = JSON.parse(raw);
+  const digestPattern =
+    /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$/;
+  const images = {};
+  for (const service of ["memex", "postgres", "qdrant", "updater"]) {
+    const value = parsed?.[service];
+    if (typeof value !== "string" || !digestPattern.test(value)) {
+      throw new Error(
+        `MEMEX_DOCKER_IMAGES_JSON.${service} must be a pinned @sha256: image digest`,
+      );
+    }
+    images[service] = value;
+  }
+  return { images };
+}
+
+const dockerRelease = parseDockerImages();
+
 const record = {
   version,
   runtime: "native",
@@ -334,6 +355,7 @@ const record = {
     manifestSha256: launcherManifestSha256,
     programs: Object.keys(launcherManifest.programs ?? {}),
   },
+  ...(dockerRelease ? { docker: dockerRelease } : {}),
   artifacts: [
     ...["linux-amd64", "linux-arm64", "darwin-arm64"].map((platform) => ({
       platform,

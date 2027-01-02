@@ -61,6 +61,9 @@ jobs:
   self-hosted:
     needs: plan
     if: ${{ needs.plan.outputs.changed == 'true' && needs.plan.outputs.hash != inputs.prepared_hash }}
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/release-self-hosted.yml
     secrets:
       MEMEX_SIGNING_PRIVATE_KEY: ${{ secrets.MEMEX_SIGNING_PRIVATE_KEY }}
