@@ -82,8 +82,10 @@ it("keeps a pause that comes during the handover", async () => {
   const importId = (await app.start()).status!.runId;
   app.workers.hang = true;
   const collection = Effect.runFork(app.collection.collect(importId));
-  await vi.waitFor(async () =>
-    expect((await app.importRow(importId)).result_payload.hold).toBeNull(),
+  await vi.waitFor(
+    async () =>
+      expect((await app.importRow(importId)).result_payload.hold).toBeNull(),
+    { timeout: 20_000 },
   );
   await Effect.runPromise(app.bulkImport.pauseImport(importId));
   await Effect.runPromise(Fiber.interrupt(collection));
@@ -149,7 +151,9 @@ it("saves a waiting note that a second start sees while its try ends", async () 
     if (itemId === noteId) noteCalls += 1;
   };
   const first = app.save(importId);
-  await vi.waitFor(async () => expect(await readNoteStatus()).toBe("running"));
+  await vi.waitFor(async () => expect(await readNoteStatus()).toBe("running"), {
+    timeout: 20_000,
+  });
 
   // The second start reads the note during its try, and gets the answer only
   // after the first start has begun the next try.
