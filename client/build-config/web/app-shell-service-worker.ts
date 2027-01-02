@@ -20,6 +20,9 @@ export const bundleAppShellServiceWorker = Effect.fnUntraced(
           format: "iife",
           platform: "browser",
           target: "es2022",
+          alias: {
+            "@app/common": resolve(clientDir, "../common/src"),
+          },
           write: false,
           minify: options?.minify ?? false,
           legalComments: "none",

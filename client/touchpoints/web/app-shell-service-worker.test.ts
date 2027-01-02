@@ -86,7 +86,7 @@ function sameOriginResponse(
 }
 
 function loadWorker(
-  fetchImpl: () => Promise<Response>,
+  fetchImpl: (request: Request, init?: RequestInit) => Promise<Response>,
   cacheStorage = new FakeCacheStorage(),
 ) {
   const listeners = new Map<string, FetchListener>();
@@ -107,8 +107,12 @@ function loadWorker(
     fetchMock,
   );
 
-  const dispatchFetch = (url: string, mode?: "navigate") => {
-    const request = new Request(url);
+  const dispatchFetch = (
+    url: string,
+    mode?: "navigate",
+    init?: RequestInit,
+  ) => {
+    const request = new Request(url, init);
     // Only a browser can make a navigation request.
     if (mode) Object.defineProperty(request, "mode", { value: mode });
     let response: Promise<Response> | undefined;
@@ -153,6 +157,36 @@ describe("app-shell service worker /runtime-config.js", () => {
       signal: expect.any(AbortSignal),
     });
     expect(await cachedBody(cacheStorage)).toBe("config-1");
+  });
+
+  it("propagates request cancellation to the runtime-config fetch signal", async () => {
+    let signalReady: (signal: AbortSignal) => void = () => {};
+    const fetchSignalPromise = new Promise<AbortSignal>((resolve) => {
+      signalReady = resolve;
+    });
+    const { dispatchFetch } = loadWorker((_request, init) => {
+      const forwardedSignal = init?.signal ?? undefined;
+      if (forwardedSignal) signalReady(forwardedSignal);
+      return new Promise<Response>((_resolve, reject) => {
+        forwardedSignal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    });
+
+    const controller = new AbortController();
+    const { response } = dispatchFetch(
+      `${ORIGIN}/runtime-config.js`,
+      undefined,
+      {
+        signal: controller.signal,
+      },
+    );
+    const forwardedSignal = await fetchSignalPromise;
+    expect(forwardedSignal.aborted).toBe(false);
+    controller.abort();
+    expect(forwardedSignal.aborted).toBe(true);
+    await expect(response).rejects.toThrow();
   });
 
   it("serves the cached config at once and refreshes it in the background", async () => {

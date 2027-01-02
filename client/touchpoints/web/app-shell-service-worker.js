@@ -6,6 +6,7 @@
  * refresh it in the background, like saved pages, fonts and icons.
  * Hashed assets use the cache first. Other requests go to the network.
  */
+import { combineSignals } from "@app/common/features/core/utils/combine-signals";
 import { Effect } from "effect";
 import {
   ASSET_CACHE_PREFIX,
@@ -408,10 +409,9 @@ class AppShellBackground {
             try: (signal) =>
               this.network.fetch(request, {
                 cache: "no-store",
-                signal:
-                  request.signal && typeof AbortSignal.any === "function"
-                    ? AbortSignal.any([request.signal, signal])
-                    : signal,
+                signal: request.signal
+                  ? combineSignals(request.signal, signal)
+                  : signal,
               }),
             catch: (error) => error,
           });
