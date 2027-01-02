@@ -1,16 +1,9 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import {
-  readUpdaterTrust,
-  selectSignedDockerRelease,
-  validateUpdateRequestBody,
-} from "../../../../../client/touchpoints/self-hosting/docker/updater/manifest.mjs";
-import { ensureContainerSecrets } from "../../../../../client/touchpoints/self-hosting/docker/updater/secrets.mjs";
-import { runSelfUpgrade } from "../../../../../client/touchpoints/self-hosting/docker/updater/self-upgrade.mjs";
-import { createUpdaterServer } from "../../../../../client/touchpoints/self-hosting/docker/updater/server.mjs";
 import {
   DIGEST_B,
   DIGEST_PG,
@@ -22,7 +15,58 @@ import {
   makeRelease,
 } from "./test-docker-updater";
 
+const MANIFEST_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/manifest.mjs",
+  import.meta.url,
+).href;
+const SECRETS_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/secrets.mjs",
+  import.meta.url,
+).href;
+const SELF_UPGRADE_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/self-upgrade.mjs",
+  import.meta.url,
+).href;
+const SERVER_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/server.mjs",
+  import.meta.url,
+).href;
+
+async function loadModules() {
+  const [manifest, secrets, selfUpgrade, server] = await Promise.all([
+    import(/* @vite-ignore */ MANIFEST_URL) as Promise<{
+      readUpdaterTrust: (
+        dir: string,
+        env: Record<string, string>,
+      ) => Record<string, unknown>;
+      selectSignedDockerRelease: (input: Record<string, unknown>) => unknown;
+      validateUpdateRequestBody: (
+        body: Record<string, unknown>,
+        instanceId: string,
+      ) => unknown;
+    }>,
+    import(/* @vite-ignore */ SECRETS_URL) as Promise<{
+      ensureContainerSecrets: (input: {
+        secretsDir: string;
+        env: Record<string, string>;
+      }) => Promise<{ qdrantApiKey: string; postgresPassword: string }>;
+    }>,
+    import(/* @vite-ignore */ SELF_UPGRADE_URL) as Promise<{
+      runSelfUpgrade: (input: Record<string, unknown>) => Promise<void>;
+    }>,
+    import(/* @vite-ignore */ SERVER_URL) as Promise<{
+      createUpdaterServer: (input: Record<string, unknown>) => Server;
+    }>,
+  ]);
+  return { ...manifest, ...secrets, ...selfUpgrade, ...server };
+}
+
 it("rejects untrusted signatures, arbitrary request fields, and unpinned image tags", async () => {
+  const {
+    readUpdaterTrust,
+    selectSignedDockerRelease,
+    validateUpdateRequestBody,
+  } = await loadModules();
   const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-trust-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const { publicKeyPem, signManifest } = createTrustFixture();
@@ -83,6 +127,7 @@ it("rejects untrusted signatures, arbitrary request fields, and unpinned image t
 });
 
 it("generates shared first-run container secrets once and preserves them across restarts", async () => {
+  const { ensureContainerSecrets } = await loadModules();
   const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-secrets-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
@@ -98,6 +143,7 @@ it("generates shared first-run container secrets once and preserves them across 
 });
 
 it("authenticates HTTP status and update requests and replaces the updater via self-upgrade", async () => {
+  const { createUpdaterServer, runSelfUpgrade } = await loadModules();
   const docker = createFakeDocker();
   const targetUpdater = `ghcr.io/memexgarden/memex-updater@sha256:${DIGEST_UP_NEW}`;
   await runSelfUpgrade({

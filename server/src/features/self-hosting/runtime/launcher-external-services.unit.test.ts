@@ -3,11 +3,55 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
 import { expect, it, onTestFinished } from "vitest";
-import { loadLauncherConfig } from "../../../../launcher/config.mjs";
-import { applyRuntimeModeOverrides } from "../../../../launcher/service-overrides.mjs";
-import { buildServiceRegistry } from "../../../../launcher/services.mjs";
+
+const CONFIG_URL = new URL("../../../../launcher/config.mjs", import.meta.url)
+  .href;
+const OVERRIDES_URL = new URL(
+  "../../../../launcher/service-overrides.mjs",
+  import.meta.url,
+).href;
+const SERVICES_URL = new URL(
+  "../../../../launcher/services.mjs",
+  import.meta.url,
+).href;
+
+interface LauncherConfig {
+  externalPostgres: boolean;
+  externalQdrant: boolean;
+  externalServices: string[];
+  sharedRuntimeEnv: Record<string, string>;
+}
+
+interface LauncherService {
+  dependsOn: string[];
+  env: Record<string, string>;
+}
 
 async function loadRegistry(envContent: string, mode: "local" | "self-hosted") {
+  const [
+    { loadLauncherConfig },
+    { applyRuntimeModeOverrides },
+    { buildServiceRegistry },
+  ] = await Promise.all([
+    import(/* @vite-ignore */ CONFIG_URL) as Promise<{
+      loadLauncherConfig: (options: {
+        mode: "local" | "self-hosted";
+        homeDir: string;
+        envFile: string;
+      }) => Promise<LauncherConfig>;
+    }>,
+    import(/* @vite-ignore */ OVERRIDES_URL) as Promise<{
+      applyRuntimeModeOverrides: (
+        registry: Map<string, LauncherService>,
+        config: LauncherConfig,
+      ) => Effect.Effect<Map<string, LauncherService>>;
+    }>,
+    import(/* @vite-ignore */ SERVICES_URL) as Promise<{
+      buildServiceRegistry: (
+        config: LauncherConfig,
+      ) => Effect.Effect<Map<string, LauncherService>>;
+    }>,
+  ]);
   const homeDir = await mkdtemp(path.join(tmpdir(), "memex-ext-svc-"));
   onTestFinished(() => rm(homeDir, { recursive: true, force: true }));
   const envFile = path.join(homeDir, "memex.env");

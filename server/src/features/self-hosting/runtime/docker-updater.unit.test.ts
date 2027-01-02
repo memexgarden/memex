@@ -2,8 +2,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { createUpdaterEngine } from "../../../../../client/touchpoints/self-hosting/docker/updater/engine.mjs";
-import { readUpdaterTrust } from "../../../../../client/touchpoints/self-hosting/docker/updater/manifest.mjs";
 import {
   DIGEST_A,
   DIGEST_B,
@@ -13,7 +11,51 @@ import {
   makeRelease,
 } from "./test-docker-updater";
 
+const ENGINE_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/engine.mjs",
+  import.meta.url,
+).href;
+const MANIFEST_URL = new URL(
+  "../../../../../client/touchpoints/self-hosting/docker/updater/manifest.mjs",
+  import.meta.url,
+).href;
+
+interface UpdateStatus {
+  state: string;
+  phase?: string;
+  toVersion?: string;
+  backupId?: string | null;
+  changedServices?: string[];
+  error?: string;
+  migrationsStarted?: boolean;
+  recovery?: string;
+  pendingUpdaterImage?: string | null;
+}
+
+interface UpdaterEngine {
+  executeUpdate: (input: {
+    requestedVersion?: string;
+  }) => Promise<UpdateStatus>;
+  reconcileOnStartup: () => Promise<UpdateStatus>;
+}
+
+async function loadUpdaterModules() {
+  const [{ createUpdaterEngine }, { readUpdaterTrust }] = await Promise.all([
+    import(/* @vite-ignore */ ENGINE_URL) as Promise<{
+      createUpdaterEngine: (options: Record<string, unknown>) => UpdaterEngine;
+    }>,
+    import(/* @vite-ignore */ MANIFEST_URL) as Promise<{
+      readUpdaterTrust: (
+        dir: string,
+        env: Record<string, string>,
+      ) => Record<string, unknown>;
+    }>,
+  ]);
+  return { createUpdaterEngine, readUpdaterTrust };
+}
+
 it("replaces only changed memex container while keeping postgres and qdrant running", async () => {
+  const { createUpdaterEngine, readUpdaterTrust } = await loadUpdaterModules();
   const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-app-only-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const { publicKeyPem, signManifest } = createTrustFixture();
@@ -78,6 +120,7 @@ it("replaces only changed memex container while keeping postgres and qdrant runn
 });
 
 it("stops before replacing containers when the pre-migration backup fails", async () => {
+  const { createUpdaterEngine, readUpdaterTrust } = await loadUpdaterModules();
   const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-backup-fail-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const { publicKeyPem, signManifest } = createTrustFixture();
@@ -119,6 +162,7 @@ it("stops before replacing containers when the pre-migration backup fails", asyn
 });
 
 it("rolls back automatically when data remains compatible, and stops with recovery guidance after a schema bump", async () => {
+  const { createUpdaterEngine, readUpdaterTrust } = await loadUpdaterModules();
   const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-rollback-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const { publicKeyPem, signManifest } = createTrustFixture();
@@ -200,6 +244,7 @@ it("rolls back automatically when data remains compatible, and stops with recove
 });
 
 it("spawns the self-upgrade helper and reconciles completion on startup without repeating the update", async () => {
+  const { createUpdaterEngine, readUpdaterTrust } = await loadUpdaterModules();
   const dir = await mkdtemp(path.join(tmpdir(), "memex-updater-self-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const { publicKeyPem, signManifest } = createTrustFixture();

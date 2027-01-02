@@ -7,6 +7,39 @@ export const DIGEST_QD = "d".repeat(64);
 export const DIGEST_UP_OLD = "e".repeat(64);
 export const DIGEST_UP_NEW = "f".repeat(64);
 
+export interface FakeContainer {
+  Id: string;
+  Name: string;
+  Image: string;
+  Config: {
+    Hostname: string;
+    Image: string;
+    Env: string[];
+    Labels: Record<string, string>;
+  };
+  HostConfig: Record<string, unknown>;
+  NetworkSettings: {
+    Networks: Record<string, unknown>;
+  };
+  State: {
+    Running: boolean;
+    Status: string;
+    ExitCode?: number;
+    Health?: { Status: string };
+  };
+}
+
+interface CreateContainerSpec {
+  Hostname?: string;
+  Image: string;
+  Env?: string[];
+  Labels?: Record<string, string>;
+  HostConfig?: Record<string, unknown>;
+  NetworkingConfig?: {
+    EndpointsConfig?: Record<string, unknown>;
+  };
+}
+
 export function createTrustFixture() {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const publicKeyPem = publicKey
@@ -81,7 +114,7 @@ export function createFakeDocker({
   backupExitCode?: number;
   failStartForImage?: string | null;
 } = {}) {
-  const containers = new Map<string, Record<string, any>>();
+  const containers = new Map<string, FakeContainer>();
   const actions: string[] = [];
   let seq = 1;
 
@@ -145,7 +178,7 @@ export function createFakeDocker({
       actions.push(`pull:${imageRef}`);
       return { Id: `img-${imageRef}`, RepoDigests: [imageRef] };
     },
-    async createContainer(name: string, spec: Record<string, any>) {
+    async createContainer(name: string, spec: CreateContainerSpec) {
       const id = `new-${name}-${seq++}`;
       actions.push(`create:${name}:${spec.Image}`);
       containers.set(id, {
