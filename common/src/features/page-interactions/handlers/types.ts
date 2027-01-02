@@ -455,6 +455,8 @@ export interface SetAnnotationPrivateInput {
 
 export interface SetAnnotationPrivateOutput {
   success: true;
+  updatedAt?: number;
+  updatedAtIso?: string;
 }
 
 export interface PatchContentEntityMetadataInput {

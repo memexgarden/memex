@@ -50,7 +50,10 @@ export class GlobalUIUnsavedNotesController {
           : undefined;
         const baseUpdatedAt = entry.baseUpdatedAt ?? earlier?.baseUpdatedAt;
         const baseUpdatedAtIso =
-          entry.baseUpdatedAtIso ?? earlier?.baseUpdatedAtIso;
+          entry.baseUpdatedAtIso ??
+          (entry.baseUpdatedAt !== undefined
+            ? undefined
+            : earlier?.baseUpdatedAtIso);
         const entryWithBase = {
           ...entry,
           ...(baseUpdatedAt !== undefined ? { baseUpdatedAt } : {}),

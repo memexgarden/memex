@@ -270,21 +270,17 @@ export async function getAnnotationRepliesForLibraryEntry(
     },
   });
   const replyAnnotationEntities = replyAnnotationRows
-    .map((row) => {
-      const timestamps = mapTimestamps(row);
-      return normalizeContentEntityForUi({
+    .map((row) =>
+      normalizeContentEntityForUi({
         id: row.id,
         type: "annotation",
         user_id: row.user_id ?? undefined,
-        created_at: timestamps.created_at,
-        updated_at: timestamps.updated_at,
-        ...(timestamps.updated_at_iso
-          ? { updated_at_iso: timestamps.updated_at_iso }
-          : {}),
+        created_at: mapTimestamps(row).created_at,
+        updated_at: mapTimestamps(row).updated_at,
         ...((row.metadata as Record<string, unknown> | null) ?? {}),
         status: row.lifecycle_status ?? undefined,
-      } as unknown as AnnotationEntity);
-    })
+      } as unknown as AnnotationEntity),
+    )
     .filter(
       (entity): entity is AnnotationEntity => entity.type === "annotation",
     );

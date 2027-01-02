@@ -8,6 +8,7 @@ import type {
 import {
   extractSavedAnnotationRevision,
   getLiveSaveExpectedUpdatedAt,
+  readServerAnnotationEntityEffect,
 } from "./note-save-conflict";
 import { handleNoteSaveFailureEffect } from "./note-save-failure";
 import {
@@ -211,6 +212,14 @@ export class GlobalUINoteSaveRequestController {
               });
             }
 
+            const resolvedBaseUpdatedAt =
+              request.resolvedBaseRevision?.updatedAt ?? draft.baseUpdatedAt;
+            const resolvedBaseUpdatedAtIso =
+              request.resolvedBaseRevision?.updatedAtIso ??
+              (request.resolvedBaseRevision?.updatedAt !== undefined
+                ? undefined
+                : draft.baseUpdatedAtIso);
+
             unsavedAnnotationSaveEntry = {
               annotationId: noteId,
               targetContentId,
@@ -227,11 +236,11 @@ export class GlobalUINoteSaveRequestController {
               tag_ids: alltag_ids,
               isUpdate: isUpdate ?? false,
               savedAt: request.submittedAt,
-              ...(draft.baseUpdatedAt !== undefined
-                ? { baseUpdatedAt: draft.baseUpdatedAt }
+              ...(resolvedBaseUpdatedAt !== undefined
+                ? { baseUpdatedAt: resolvedBaseUpdatedAt }
                 : {}),
-              ...(draft.baseUpdatedAtIso !== undefined
-                ? { baseUpdatedAtIso: draft.baseUpdatedAtIso }
+              ...(resolvedBaseUpdatedAtIso !== undefined
+                ? { baseUpdatedAtIso: resolvedBaseUpdatedAtIso }
                 : {}),
             };
 
@@ -318,9 +327,16 @@ export class GlobalUINoteSaveRequestController {
               saveResult && "processingRequestId" in saveResult
                 ? saveResult
                 : undefined;
-            const savedRevision = extractSavedAnnotationRevision(
-              saveContentResult?.entity,
-            );
+            const savedRevision =
+              extractSavedAnnotationRevision(saveContentResult?.entity) ??
+              (saveReceiptResult
+                ? extractSavedAnnotationRevision(
+                    (yield* readServerAnnotationEntityEffect({
+                      pageInteractions: this.deps.bgModules.pageInteractions,
+                      annotationId: noteId,
+                    })).annotation,
+                  )
+                : undefined);
             if (savedRevision) request.onServerRevisionSaved?.(savedRevision);
             if (!request.isCurrent()) {
               if (trackedSourceContentSave)

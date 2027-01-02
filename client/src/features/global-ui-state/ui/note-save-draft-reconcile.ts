@@ -1,5 +1,4 @@
 import {
-  extractTextFromTiptapJSON,
   hasAnnotationRevisionAdvanced,
   parseUpdatedAtIso,
 } from "@app/common/features/annotations/types";
@@ -158,6 +157,7 @@ function matchesStoredAnnotation(params: {
   resolveStoredEntity: (id: string) => CachedContentEntity | undefined;
   entry: UnsavedAnnotationSaveEntry;
   resolvedReferenceId?: (draftId: string) => string | undefined;
+  ignoreTags?: boolean;
 }): boolean {
   const {
     storedAnnotation,
@@ -165,6 +165,7 @@ function matchesStoredAnnotation(params: {
     resolveStoredEntity,
     entry,
     resolvedReferenceId,
+    ignoreTags = false,
   } = params;
   if (
     entry.noteEntity.user_id &&
@@ -176,12 +177,14 @@ function matchesStoredAnnotation(params: {
   if (Boolean(storedAnnotation.private) !== Boolean(entry.noteEntity.private)) {
     return false;
   }
-  const draftTags = [
-    ...(entry.tag_ids ?? []),
-    ...(entry.noteEntity.tag_ids ?? []),
-  ];
-  if (!sameTagIds(storedAnnotation.tag_ids, draftTags)) {
-    return false;
+  if (!ignoreTags) {
+    const draftTags = [
+      ...(entry.tag_ids ?? []),
+      ...(entry.noteEntity.tag_ids ?? []),
+    ];
+    if (!sameTagIds(storedAnnotation.tag_ids, draftTags)) {
+      return false;
+    }
   }
   const unsavedReferenceByClientId = new Map(
     (Array.isArray(entry.unsavedReferences) ? entry.unsavedReferences : []).map(
@@ -471,7 +474,11 @@ function matchesCurrentStoredNote(params: {
   entry: UnsavedAnnotationSaveEntry;
   serverSnapshot?: RawServerAnnotationSnapshot;
   resolvedReferenceId?: (draftId: string) => string | undefined;
-}): { hasStoredNote: boolean; matches: boolean; storedText: string } {
+}): {
+  hasStoredNote: boolean;
+  matches: boolean;
+  matchesContentAndRelationships: boolean;
+} {
   const { state, entry, serverSnapshot, resolvedReferenceId } = params;
   if (serverSnapshot) {
     const resolveStoredEntity = (id: string) => {
@@ -490,18 +497,20 @@ function matchesCurrentStoredNote(params: {
         ? fromCache
         : undefined;
     };
+    const matchParams = {
+      storedAnnotation: serverSnapshot.annotation,
+      storedRelatedIds: new Set(serverSnapshot.outgoingReferenceIds),
+      resolveStoredEntity,
+      entry,
+      resolvedReferenceId,
+    };
+    const matches = matchesStoredAnnotation(matchParams);
     return {
       hasStoredNote: true,
-      matches: matchesStoredAnnotation({
-        storedAnnotation: serverSnapshot.annotation,
-        storedRelatedIds: new Set(serverSnapshot.outgoingReferenceIds),
-        resolveStoredEntity,
-        entry,
-        resolvedReferenceId,
-      }),
-      storedText: extractTextFromTiptapJSON({
-        content: serverSnapshot.annotation.content,
-      }).trim(),
+      matches,
+      matchesContentAndRelationships:
+        matches ||
+        matchesStoredAnnotation({ ...matchParams, ignoreTags: true }),
     };
   }
   const cachedEntity = state.contentEntities[entry.annotationId];
@@ -511,28 +520,33 @@ function matchesCurrentStoredNote(params: {
     cachedEntity.unsaved === true ||
     ("localSaveFailed" in cachedEntity && cachedEntity.localSaveFailed === true)
   ) {
-    return { hasStoredNote: false, matches: false, storedText: "" };
+    return {
+      hasStoredNote: false,
+      matches: false,
+      matchesContentAndRelationships: false,
+    };
   }
-  return {
-    hasStoredNote: true,
-    matches: matchesStoredAnnotation({
-      storedAnnotation: cachedEntity,
-      storedRelatedIds: getCachedOutgoingReferenceIds({
-        state,
-        cachedEntity,
-        resolvedReferenceId,
-      }),
-      resolveStoredEntity: (id) =>
-        resolveContentEntityByAnyId(
-          { contentEntities: state.contentEntities },
-          id,
-        ),
-      entry,
+  const matchParams = {
+    storedAnnotation: cachedEntity,
+    storedRelatedIds: getCachedOutgoingReferenceIds({
+      state,
+      cachedEntity,
       resolvedReferenceId,
     }),
-    storedText: extractTextFromTiptapJSON({
-      content: cachedEntity.content,
-    }).trim(),
+    resolveStoredEntity: (id: string) =>
+      resolveContentEntityByAnyId(
+        { contentEntities: state.contentEntities },
+        id,
+      ),
+    entry,
+    resolvedReferenceId,
+  };
+  const matches = matchesStoredAnnotation(matchParams);
+  return {
+    hasStoredNote: true,
+    matches,
+    matchesContentAndRelationships:
+      matches || matchesStoredAnnotation({ ...matchParams, ignoreTags: true }),
   };
 }
 
@@ -549,17 +563,15 @@ export function classifyUnsavedAnnotationDraft(params: {
   isMarkedMatched?: boolean;
 }): { match: DraftServerMatch; exposesPreservedCopy: boolean } {
   const { entry, serverSnapshot, isMarkedMatched } = params;
-  const { hasStoredNote, matches, storedText } =
+  const { hasStoredNote, matches, matchesContentAndRelationships } =
     matchesCurrentStoredNote(params);
-  const draftText = extractTextFromTiptapJSON({
-    content: entry.noteEntity.content,
-  }).trim();
-  const hasTextConflict = hasStoredNote && !matches && storedText !== draftText;
+  const hasPreservedCopyConflict =
+    hasStoredNote && !matchesContentAndRelationships;
 
   if (isMarkedMatched || entry.matchedServerUpdatedAt !== undefined) {
     return {
       match: "skip-keep",
-      exposesPreservedCopy: hasTextConflict,
+      exposesPreservedCopy: hasPreservedCopyConflict,
     };
   }
   if (serverSnapshot) {
@@ -570,7 +582,7 @@ export function classifyUnsavedAnnotationDraft(params: {
         !hasServerRevisionAdvance(serverSnapshot.annotation, entry);
       return canSafelyRetryUpdate
         ? { match: "apply", exposesPreservedCopy: false }
-        : { match: "mark-matched", exposesPreservedCopy: hasTextConflict };
+        : { match: "mark-matched", exposesPreservedCopy: true };
     }
     if (
       !entry.isUpdate ||

@@ -209,9 +209,6 @@ export async function loadDirectSearchAnnotationReferences(
           user_id: row.user_id,
           created_at: timestamps.created_at,
           updated_at: timestamps.updated_at,
-          ...(row.type === "annotation" && timestamps.updated_at_iso
-            ? { updated_at_iso: timestamps.updated_at_iso }
-            : {}),
           tag_ids: [],
         } as unknown as ContentEntity,
         { includeHtml: false },

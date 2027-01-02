@@ -1,4 +1,8 @@
 import { Effect, Schedule } from "effect";
+import {
+  isStaleAnnotationConflictMessage,
+  StaleAnnotationConflictError,
+} from "@app/common/features/annotations/types";
 import type { RpcCallOptions } from "@/features/web-extension-rpc/types";
 
 type JobReader = {
@@ -43,6 +47,11 @@ export function waitForStoredNote(
         status.fetchStatus === "failed" ||
         status.overallStatus === "failed"
       ) {
+        if (isStaleAnnotationConflictMessage(status?.error)) {
+          return yield* Effect.fail(
+            new StaleAnnotationConflictError(status?.error),
+          );
+        }
         return yield* Effect.fail(
           new Error(status?.error || "The note was not stored."),
         );

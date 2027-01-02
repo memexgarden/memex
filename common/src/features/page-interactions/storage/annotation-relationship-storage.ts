@@ -155,9 +155,6 @@ async function fetchDirectRelationshipContentEntities(
         user_id: row.user_id ?? undefined,
         created_at: timestamps.created_at,
         updated_at: timestamps.updated_at,
-        ...(row.type === "annotation" && timestamps.updated_at_iso
-          ? { updated_at_iso: timestamps.updated_at_iso }
-          : {}),
         ...((row.metadata as Record<string, unknown> | null) ?? {}),
         status: row.lifecycle_status ?? undefined,
       } as unknown as ContentEntity);

@@ -340,7 +340,8 @@ export class GlobalUIAnnotationSaveQueueController {
             ...queued.request,
             resolvedBaseRevision: savedRevision,
             ...(queued.request.draft &&
-            queued.request.draft.baseUpdatedAt === undefined &&
+            (queued.request.isCurrent() ||
+              queued.request.draft.baseUpdatedAt === undefined) &&
             savedRevision.updatedAt !== undefined
               ? {
                   draft: {
@@ -348,7 +349,7 @@ export class GlobalUIAnnotationSaveQueueController {
                     baseUpdatedAt: savedRevision.updatedAt,
                     ...(savedRevision.updatedAtIso
                       ? { baseUpdatedAtIso: savedRevision.updatedAtIso }
-                      : {}),
+                      : { baseUpdatedAtIso: undefined }),
                   },
                 }
               : {}),

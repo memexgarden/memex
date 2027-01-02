@@ -17,60 +17,6 @@ const attempt = <A>(run: () => PromiseLike<A>) =>
     catch: (error) => error,
   });
 
-function applyAnnotationSavePreconditionEffect(params: {
-  db: CommonDataClient;
-  userId: string;
-  contentEntityId: string;
-  metadata: Record<string, unknown>;
-  expectedUpdatedAt: string | number | null;
-}): Effect.Effect<void, unknown> {
-  const { db, userId, contentEntityId, metadata, expectedUpdatedAt } = params;
-  if (expectedUpdatedAt === null) {
-    return Effect.gen(function* () {
-      const { data, error } = yield* attempt(() =>
-        db
-          .from("content_entities")
-          .upsert(
-            {
-              id: contentEntityId,
-              type: "annotation",
-              user_id: userId,
-              metadata: toCommonJson(metadata),
-            },
-            { onConflict: "id", ignoreDuplicates: true },
-          )
-          .select("id"),
-      );
-      if (error) return yield* Effect.fail(error);
-      if (!data || data.length === 0) {
-        return yield* Effect.fail(new StaleAnnotationConflictError());
-      }
-    });
-  }
-  return Effect.gen(function* () {
-    let query = db
-      .from("content_entities")
-      .update({ metadata: toCommonJson(metadata) })
-      .eq("id", contentEntityId)
-      .eq("type", "annotation")
-      .eq("user_id", userId);
-    if (typeof expectedUpdatedAt === "string") {
-      query = query.eq("updated_at", expectedUpdatedAt);
-    } else {
-      query = query
-        .gte("updated_at", new Date(expectedUpdatedAt).toISOString())
-        .lt("updated_at", new Date(expectedUpdatedAt + 1).toISOString());
-    }
-    const { data, error } = yield* attempt(() =>
-      query.select("id").maybeSingle(),
-    );
-    if (error) return yield* Effect.fail(error);
-    if (!data) {
-      return yield* Effect.fail(new StaleAnnotationConflictError());
-    }
-  });
-}
-
 /**
  * Saves the annotation, selectors, references, and tags through the save RPC.
  * Selector cleanup and follow-up writes use separate database calls.
@@ -96,17 +42,17 @@ function saveAnnotationWithRelationshipsEffect(
       relationships,
     } = yield* prepareAnnotationSave(db, params);
 
-    if (params.expectedUpdatedAt !== undefined) {
-      yield* applyAnnotationSavePreconditionEffect({
-        db,
-        userId: params.userId,
-        contentEntityId: resolvedAnnotationContentId,
-        metadata,
-        expectedUpdatedAt: params.expectedUpdatedAt,
-      });
-    }
+    const expectedUpdatedAt = params.expectedUpdatedAt;
+    const rpcPrecondition =
+      expectedUpdatedAt === null
+        ? { p_require_absent: true }
+        : typeof expectedUpdatedAt === "string"
+          ? { p_expected_updated_at: expectedUpdatedAt }
+          : typeof expectedUpdatedAt === "number"
+            ? { p_expected_updated_at_ms: expectedUpdatedAt }
+            : {};
 
-    const { error } = yield* attempt(() =>
+    const { data: saved, error } = yield* attempt(() =>
       db.rpc("save_annotation_with_relationships", {
         p_user_id: params.userId,
         p_annotation_id: params.annotationId,
@@ -119,10 +65,14 @@ function saveAnnotationWithRelationshipsEffect(
         p_relationships: relationships,
         p_tag_ids: params.tag_ids,
         p_is_update: params.isUpdate,
+        ...rpcPrecondition,
       }),
     );
     if (error) {
       return yield* Effect.fail(error);
+    }
+    if (saved === false) {
+      return yield* Effect.fail(new StaleAnnotationConflictError());
     }
 
     if (params.createdAt != null) {

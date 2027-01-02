@@ -41,10 +41,17 @@ function hasSaveReceipt(error: unknown): boolean {
 
 /**
  * The server stored the save and a repeat would fail the same way, so the local
- * copy can go. Any other failure is sent again and uses the stored request.
+ * copy can go. A stale-annotation conflict was not stored, so the outbox stops
+ * retrying it without deleting the local copy.
  */
-export const isStoredForGood = (error: unknown): boolean =>
-  hasSaveReceipt(error) && isNonRetryableSaveErrorCode(getSaveErrorCode(error));
+export const isStoredForGood = (error: unknown): boolean => {
+  const code = getSaveErrorCode(error);
+  return (
+    code !== STALE_ANNOTATION_CONFLICT_ERROR_CODE &&
+    hasSaveReceipt(error) &&
+    isNonRetryableSaveErrorCode(code)
+  );
+};
 
 /** An empty or truncated response must not release the only local copy. */
 export function isSaveReply(

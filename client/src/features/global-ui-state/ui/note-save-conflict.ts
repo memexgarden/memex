@@ -75,6 +75,40 @@ export function extractSavedAnnotationRevision(
     : undefined;
 }
 
+export type ServerAnnotationReadResult =
+  | { ok: true; annotation: AnnotationEntity | undefined }
+  | { ok: false; annotation: undefined };
+
+export function readServerAnnotationEntityEffect(params: {
+  pageInteractions: Pick<
+    GlobalUIPartDeps["bgModules"]["pageInteractions"],
+    "getContentEntities"
+  >;
+  annotationId: string;
+}): Effect.Effect<ServerAnnotationReadResult> {
+  return Effect.tryPromise({
+    try: async (): Promise<ServerAnnotationReadResult> => {
+      const getContentEntities = params.pageInteractions.getContentEntities;
+      if (typeof getContentEntities !== "function") {
+        return { ok: false, annotation: undefined };
+      }
+      const entities = await getContentEntities({
+        contentIds: [params.annotationId],
+      });
+      return {
+        ok: true,
+        annotation: entities.find(
+          (entity): entity is AnnotationEntity =>
+            entity.type === "annotation" && entity.id === params.annotationId,
+        ),
+      };
+    },
+    catch: (error) => error,
+  }).pipe(
+    Effect.catch(() => Effect.succeed({ ok: false, annotation: undefined })),
+  );
+}
+
 export function handleStaleAnnotationConflictEffect(params: {
   deps: Pick<
     GlobalUIPartDeps,
@@ -92,84 +126,73 @@ export function handleStaleAnnotationConflictEffect(params: {
 }): Effect.Effect<boolean> {
   const { deps, ownerId, entry, isCurrent, rememberMatched } = params;
   return Effect.gen(function* () {
-    rememberMatched?.();
-    const serverAnnotation = yield* Effect.tryPromise({
-      try: async () => {
-        const getContentEntities =
-          deps.bgModules.pageInteractions.getContentEntities;
-        if (typeof getContentEntities !== "function") return undefined;
-        const entities = await getContentEntities({
-          contentIds: [entry.annotationId],
-        });
-        return entities.find(
-          (entity): entity is AnnotationEntity =>
-            entity.type === "annotation" && entity.id === entry.annotationId,
-        );
-      },
-      catch: (error) => error,
-    }).pipe(Effect.catch(() => Effect.succeed(undefined)));
+    const serverRead = yield* readServerAnnotationEntityEffect({
+      pageInteractions: deps.bgModules.pageInteractions,
+      annotationId: entry.annotationId,
+    });
+    const serverAnnotation = serverRead.annotation;
 
-    const serverUpdatedAt =
-      typeof serverAnnotation?.updated_at === "number" &&
-      Number.isFinite(serverAnnotation.updated_at)
-        ? serverAnnotation.updated_at
-        : 0;
-
-    yield* deps.markUnsavedAnnotationSaveMatched(entry, serverUpdatedAt).pipe(
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          deps.bgModules.errorHandling.events.emitDetached({
-            type: "captureError",
-            error,
-            options: {
-              context: "global-ui-state:reconcile-unsaved-notes",
-              errorClass: "red",
-            },
-          });
-          deps.services.logger.error(
-            "Failed to mark conflicted unsaved annotation save",
-            { error },
-          );
-        }),
-      ),
-    );
+    if (serverAnnotation) {
+      rememberMatched?.();
+      const serverUpdatedAt =
+        typeof serverAnnotation.updated_at === "number" &&
+        Number.isFinite(serverAnnotation.updated_at)
+          ? serverAnnotation.updated_at
+          : 0;
+      yield* deps.markUnsavedAnnotationSaveMatched(entry, serverUpdatedAt).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            deps.bgModules.errorHandling.events.emitDetached({
+              type: "captureError",
+              error,
+              options: {
+                context: "global-ui-state:reconcile-unsaved-notes",
+                errorClass: "red",
+              },
+            });
+            deps.services.logger.error(
+              "Failed to mark conflicted unsaved annotation save",
+              { error },
+            );
+          }),
+        ),
+      );
+    }
 
     if (!isCurrent()) return serverAnnotation != null;
     const state = deps.getState();
     const draftText = extractTextFromTiptapJSON({
       content: entry.noteEntity.content,
     }).trim();
-    const serverText = serverAnnotation
-      ? extractTextFromTiptapJSON({ content: serverAnnotation.content }).trim()
-      : undefined;
     const nextContentEntities = serverAnnotation
       ? {
           ...state.contentEntities,
           [entry.annotationId]: { ...serverAnnotation, unsaved: false },
         }
       : state.contentEntities;
-    const nextPreservedDrafts =
-      serverText === undefined || serverText !== draftText
-        ? {
-            ...state.preservedLocalNoteDraftsById,
-            [entry.annotationId]: {
-              userId: ownerId,
-              savedAt: entry.savedAt,
-              text: draftText,
-              content: entry.noteEntity.content,
-            },
-          }
-        : state.preservedLocalNoteDraftsById;
+    const nextPreservedDrafts = {
+      ...state.preservedLocalNoteDraftsById,
+      [entry.annotationId]: {
+        userId: ownerId,
+        savedAt: entry.savedAt,
+        text: draftText,
+        content: entry.noteEntity.content,
+      },
+    };
 
     deps.setSharedState({
       contentEntities: nextContentEntities,
       preservedLocalNoteDraftsById: nextPreservedDrafts,
     });
+    const message = serverAnnotation
+      ? "This note was updated on another device. Showing the latest version; your local copy is preserved."
+      : serverRead.ok
+        ? "This note was deleted on another device. Your local copy is preserved."
+        : "This note was updated on another device. Could not load the latest version; your local copy is preserved.";
     deps.emitSharedEvent({
       type: "showError",
       errorCategory: "red",
-      message:
-        "This note was updated on another device. Showing the latest version; your local copy is preserved.",
+      message,
     });
     return serverAnnotation != null;
   });
@@ -266,14 +289,37 @@ export function retrySingleUnsavedAnnotationSaveEffect(params: {
     let sourcePageId: string | undefined;
     if (saveReceiptResult) {
       yield* params.releaseEditsBehind();
-      yield* waitForStoredNote(
-        deps.bgModules.pageInteractions,
-        saveReceiptResult.processingRequestId,
-        (resolvedId) => {
-          sourcePageId = resolvedId;
-        },
+      const waited = yield* Effect.result(
+        waitForStoredNote(
+          deps.bgModules.pageInteractions,
+          saveReceiptResult.processingRequestId,
+          (resolvedId) => {
+            sourcePageId = resolvedId;
+          },
+        ),
       );
+      if (Result.isFailure(waited)) {
+        if (isStaleAnnotationConflictError(waited.failure)) {
+          yield* handleStaleAnnotationConflictEffect({
+            deps,
+            ownerId,
+            entry,
+            isCurrent,
+            rememberMatched: params.rememberMatched,
+          });
+          return "conflict";
+        }
+        return yield* Effect.fail(waited.failure);
+      }
     }
+    const receiptSavedRevision = saveReceiptResult
+      ? extractSavedAnnotationRevision(
+          (yield* readServerAnnotationEntityEffect({
+            pageInteractions: deps.bgModules.pageInteractions,
+            annotationId: id,
+          })).annotation,
+        )
+      : undefined;
     const receiptSavedSourceEntity =
       saveReceiptResult && prepared.sourceRef
         ? yield* resolveReceiptSavedSource({
@@ -300,7 +346,8 @@ export function retrySingleUnsavedAnnotationSaveEffect(params: {
       });
       deps.markOptimisticNotePersisted(
         id,
-        extractSavedAnnotationRevision(saveContentResult?.entity),
+        extractSavedAnnotationRevision(saveContentResult?.entity) ??
+          receiptSavedRevision,
       );
     }
     return "succeeded";

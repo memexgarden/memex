@@ -42,6 +42,7 @@ import type {
   AddNoteToContentInput,
   AddNoteToContentOutput,
   PdfSourceStorageReference,
+  SetAnnotationPrivateOutput,
 } from "@app/common/features/page-interactions/handlers/types";
 import type {
   CurrentWindowTabImportPreview,
@@ -507,7 +508,7 @@ export interface PageInteractionsBackgroundRemoteInterface extends BackgroundMod
     annotationId: string;
     isPrivate: boolean;
     expectedUserId?: string;
-  }): Promise<void>;
+  }): Promise<SetAnnotationPrivateOutput | void>;
   getSelectorsByEntityIds(params: {
     entityIds: string[];
   }): Promise<Record<string, Record<string, SelectorEntity>>>;

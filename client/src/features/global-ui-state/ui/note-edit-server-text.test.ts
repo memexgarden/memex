@@ -445,3 +445,40 @@ it("blocks retrying an edit backup and a legacy backup over newer remote revisio
     browser1Legacy.globalLogic.state.preservedLocalNoteDraftsById[note]?.text,
   ).toBe("Legacy A");
 }, 30_000);
+
+it("saves a follow-up edit cleanly after loading via page notes and toggling privacy on the same device", async () => {
+  const { localArea } = createOutbox();
+  const app = await setupSharedReadApp({ localArea });
+  const { firstUser, globalLogic } = app;
+  const server = watchCloudCalls(app);
+  const { note, page, externalId } = await seedOwnNote(app);
+  globalLogic.addContentEntitiesToCache([buildSavedPage(page, externalId)]);
+
+  await globalLogic.loadNotesForContentId(page, true);
+  const loaded = globalLogic.state.contentEntities[note];
+  expect(loaded?.type).toBe("annotation");
+  expect(loaded?.updated_at_iso).toBeTruthy();
+
+  await globalLogic.setNotePrivate(note, true);
+  const afterPrivacy = globalLogic.state.contentEntities[note];
+  expect(afterPrivacy?.updated_at_iso).toBeTruthy();
+  expect(afterPrivacy?.updated_at_iso).not.toBe(loaded?.updated_at_iso);
+
+  await globalLogic.saveNoteToPage(
+    buildNote("Edited after privacy toggle"),
+    page,
+    note,
+    true,
+  );
+  expect(globalLogic.state.preservedLocalNoteDraftsById).toEqual({});
+  expect(globalLogic.state.contentEntities[note]).not.toHaveProperty(
+    "localSaveFailed",
+  );
+  const stored = (await server.saved(firstUser.id)).find(
+    ({ id }) => id === note,
+  );
+  expect(stored?.metadata).toMatchObject({
+    text: "Edited after privacy toggle",
+    private: true,
+  });
+}, 30_000);

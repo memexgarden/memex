@@ -1,17 +1,19 @@
 /**
- * Server-side atomic stale-write rejection for annotation saves: create-only,
- * conditional update CAS on `content_entities.updated_at`, concurrent race
- * protection, and ownership privacy.
+ * Server-side atomic stale-write rejection through the composed
+ * `saveContentEntity` workflow: create-only, conditional update CAS on
+ * `content_entities.updated_at`, concurrent race protection, ownership
+ * privacy, and input validation.
  */
 import { randomUUID } from "node:crypto";
-import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { ContentEntityNotSavableError } from "@app/common/features/page-interactions/utils/content-entity-not-savable-error";
+import { withExpectedConsoleCalls } from "@app/common/features/core/utils/expected-console";
 import {
   STALE_ANNOTATION_CONFLICT_ERROR_CODE,
   StaleAnnotationConflictError,
 } from "@app/common/features/annotations/types";
-import { AnnotationSaveLogic } from "./annotation-save-logic";
+import { createContentSaveWorkflow } from "../../core/live/create-content-save-workflow";
+import { saveContentEntity } from "./save-content-entity-logic";
 import { useSaveContentDatabase } from "./test-save-content-database";
 
 const db = useSaveContentDatabase();
@@ -24,13 +26,21 @@ function buildNoteDoc(text: string) {
 }
 
 function createAnnotationSaver(userId = db.userId) {
-  const backend = db.createBackend({ userId });
-  const logic = new AnnotationSaveLogic({
-    storage: backend.deps.storage,
-    services: {
-      backendSentry: backend.deps.services.backendSentry,
-      workOwnership: backend.deps.services.workOwnership,
+  let workflow: ReturnType<typeof createContentSaveWorkflow> | undefined;
+  const backend = db.createBackend({
+    userId,
+    respond: {
+      "workflow.saveAnnotationContentEntity": (params) =>
+        workflow!.saveAnnotationContentEntity(params as never),
+      "workflow.resolveUnsavedReferencesForSave": (params) =>
+        workflow!.resolveUnsavedReferencesForSave(params as never),
+      "workflow.scheduleEnrichContentInvocation": () => undefined,
     },
+  });
+  workflow = createContentSaveWorkflow({
+    storage: backend.deps.storage,
+    services: backend.deps.services,
+    selfHosted: false,
   });
   const save = (params: {
     annotationId: string;
@@ -38,45 +48,30 @@ function createAnnotationSaver(userId = db.userId) {
     pageId?: string;
     tagIds?: string[];
     expectedUpdatedAt?: string | number | null;
+    isUpdate?: boolean;
   }) =>
-    Effect.runPromise(
-      logic.saveAnnotationContentEntity({
-        userId,
-        payload: {
-          data: {
-            id: params.annotationId,
-            type: "annotation",
-            content: buildNoteDoc(params.text),
-            text: params.text,
-            tag_ids: params.tagIds ?? [],
-          },
-          relatedContentIds: params.pageId ? [params.pageId] : [],
-          ...(params.expectedUpdatedAt !== undefined
-            ? { expectedUpdatedAt: params.expectedUpdatedAt }
-            : {}),
+    saveContentEntity(
+      {
+        data: {
+          id: params.annotationId,
+          type: "annotation",
+          content: buildNoteDoc(params.text),
+          text: params.text,
+          tag_ids: params.tagIds ?? [],
         },
-        saveContentEntity: async () => {
-          throw new Error("Unexpected nested saveContentEntity call");
-        },
-        operations: {
-          resolveReferences: async ({ payload }) => ({
-            payload,
-            savedReferenceEntities: [],
-          }),
-          listClosedSegmentPages: () => Effect.succeed([]),
-          completeStage: async () => undefined,
-          completePipeline: async () => undefined,
-          waitForStage: async () => undefined,
-          invokeEnrichment: () => Effect.succeed(null),
-          scheduleEnrichment: () => undefined,
-        },
-      }),
+        relatedContentIds: params.pageId ? [params.pageId] : [],
+        ...(params.isUpdate !== undefined ? { isUpdate: params.isUpdate } : {}),
+        ...(params.expectedUpdatedAt !== undefined
+          ? { expectedUpdatedAt: params.expectedUpdatedAt }
+          : {}),
+      } as never,
+      backend.deps,
     );
 
   return { save };
 }
 
-describe("AnnotationSaveLogic atomic stale-write rejection", () => {
+describe("saveContentEntity atomic stale-write rejection", () => {
   it("creates once with expectedUpdatedAt: null and rejects a stale duplicate create without overwriting newer revision B", async () => {
     const pageId = await db.addContent({
       type: "web",
@@ -100,6 +95,7 @@ describe("AnnotationSaveLogic atomic stale-write rejection", () => {
       annotationId: noteId,
       text: "Note B",
       pageId,
+      isUpdate: true,
       expectedUpdatedAt: created.entity.updated_at_iso!,
     });
     expect(edited.entity.updated_at_iso).toBeTruthy();
@@ -144,12 +140,14 @@ describe("AnnotationSaveLogic atomic stale-write rejection", () => {
       annotationId: noteId,
       text: "Edit A",
       pageId,
+      isUpdate: true,
       expectedUpdatedAt: initial.entity.updated_at_iso!,
     });
     await save({
       annotationId: noteId,
       text: "Edit B",
       pageId,
+      isUpdate: true,
       expectedUpdatedAt: editA.entity.updated_at_iso!,
     });
 
@@ -159,6 +157,7 @@ describe("AnnotationSaveLogic atomic stale-write rejection", () => {
         annotationId: noteId,
         text: "Edit A",
         pageId,
+        isUpdate: true,
         expectedUpdatedAt: initial.entity.updated_at_iso!,
       }),
     ).rejects.toBeInstanceOf(StaleAnnotationConflictError);
@@ -169,6 +168,7 @@ describe("AnnotationSaveLogic atomic stale-write rejection", () => {
         annotationId: noteId,
         text: "Edit A",
         pageId,
+        isUpdate: true,
         expectedUpdatedAt: initial.entity.updated_at - 10_000,
       }),
     ).rejects.toBeInstanceOf(StaleAnnotationConflictError);
@@ -202,12 +202,14 @@ describe("AnnotationSaveLogic atomic stale-write rejection", () => {
         annotationId: noteId,
         text: "Concurrent A",
         pageId,
+        isUpdate: true,
         expectedUpdatedAt: baseIso,
       }),
       save({
         annotationId: noteId,
         text: "Concurrent B",
         pageId,
+        isUpdate: true,
         expectedUpdatedAt: baseIso,
       }),
     ]);
@@ -252,7 +254,7 @@ describe("AnnotationSaveLogic atomic stale-write rejection", () => {
     ).rejects.toBeInstanceOf(ContentEntityNotSavableError);
   });
 
-  it("rejects an invalid expectedUpdatedAt with HTTP 400", async () => {
+  it("rejects invalid or out-of-range expectedUpdatedAt values with HTTP 400", async () => {
     const { save } = createAnnotationSaver();
     await expect(
       save({
@@ -261,5 +263,75 @@ describe("AnnotationSaveLogic atomic stale-write rejection", () => {
         expectedUpdatedAt: "not-a-timestamp",
       }),
     ).rejects.toMatchObject({ httpStatus: 400 });
+
+    await expect(
+      save({
+        annotationId: randomUUID(),
+        text: "Overflow revision",
+        expectedUpdatedAt: 1e20,
+      }),
+    ).rejects.toMatchObject({ httpStatus: 400 });
+  });
+
+  it("rolls back the annotation revision atomically when a later step in save_annotation_with_relationships fails", async () => {
+    const pageId = await db.addContent({
+      type: "web",
+      externalId: `https://example.com/${randomUUID()}`,
+      inLibrary: true,
+    });
+    const noteId = randomUUID();
+    const { save } = createAnnotationSaver();
+
+    const initial = await save({
+      annotationId: noteId,
+      text: "Original text",
+      pageId,
+      expectedUpdatedAt: null,
+    });
+    const initialIso = initial.entity.updated_at_iso!;
+
+    // Trigger an FK failure inside save_annotation_with_relationships via a nonexistent tag ID.
+    await withExpectedConsoleCalls({
+      expectations: [
+        {
+          method: "error",
+          messageIncludes: "user_content_entity_tags_tag_id_fkey",
+          minCalls: 1,
+          maxCalls: 1,
+        },
+      ],
+      run: () =>
+        expect(
+          save({
+            annotationId: noteId,
+            text: "Partial update that must roll back",
+            pageId,
+            tagIds: [randomUUID()],
+            isUpdate: true,
+            expectedUpdatedAt: initialIso,
+          }),
+        ).rejects.toBeDefined(),
+    });
+
+    const rows = await db.query<{ text: string; updated_at: Date }>(
+      `select metadata->>'text' as text, updated_at from public.content_entities where id = $1`,
+      [noteId],
+    );
+    expect(rows[0]?.text).toBe("Original text");
+
+    // Retrying with the original revision succeeds because nothing was partially committed.
+    const retried = await save({
+      annotationId: noteId,
+      text: "Clean retry after rollback",
+      pageId,
+      isUpdate: true,
+      expectedUpdatedAt: initialIso,
+    });
+    expect(retried.entity.type).toBe("annotation");
+    const afterRows = await db.query<{ text: string }>(
+      `select metadata->>'text' as text from public.content_entities where id = $1`,
+      [noteId],
+    );
+    expect(afterRows).toEqual([{ text: "Clean retry after rollback" }]);
   });
 });

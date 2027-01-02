@@ -92,17 +92,28 @@ export function extractParagraphTextChunksFromTiptapJSON(props: {
 export const STALE_ANNOTATION_CONFLICT_ERROR_CODE =
   "STALE_ANNOTATION_CONFLICT" as const;
 
+export const STALE_ANNOTATION_CONFLICT_MESSAGE =
+  "This note was updated on another device. Reload to view the latest version.";
+
+const MAX_EXPECTED_UPDATED_AT_MS = 8_640_000_000_000_000 - 1;
+
 /** A note write carried an expected server revision that no longer matches the stored row. */
 export class StaleAnnotationConflictError extends Error {
   readonly errorCode = STALE_ANNOTATION_CONFLICT_ERROR_CODE;
   readonly httpStatus = 409;
 
-  constructor(
-    message = "This note was updated on another device. Reload to view the latest version.",
-  ) {
+  constructor(message = STALE_ANNOTATION_CONFLICT_MESSAGE) {
     super(message);
     this.name = "StaleAnnotationConflictError";
   }
+}
+
+export function isStaleAnnotationConflictMessage(message: unknown): boolean {
+  if (typeof message !== "string") return false;
+  return (
+    message.includes(STALE_ANNOTATION_CONFLICT_ERROR_CODE) ||
+    message === STALE_ANNOTATION_CONFLICT_MESSAGE
+  );
 }
 
 export function isStaleAnnotationConflictError(error: unknown): boolean {
@@ -130,7 +141,14 @@ export function isValidExpectedUpdatedAt(
   value: unknown,
 ): value is AnnotationExpectedUpdatedAt {
   if (value === null) return true;
-  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "number") {
+    return (
+      Number.isSafeInteger(value) &&
+      Math.abs(value) <= MAX_EXPECTED_UPDATED_AT_MS &&
+      !Number.isNaN(new Date(value).getTime()) &&
+      !Number.isNaN(new Date(value + 1).getTime())
+    );
+  }
   return parseUpdatedAtIso(value) !== undefined;
 }
 

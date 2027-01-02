@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { parseUpdatedAtIso } from "@app/common/features/annotations/types";
 import type { EventEmitter } from "@app/common/features/core/events/event-emitter";
 import type { ExtGlobalUIState } from "../types";
 import type {
@@ -47,7 +48,11 @@ export class GlobalUINoteActionsController {
   private readonly privacyChanges = new Map<
     AnnotationEntity["id"],
     {
-      confirmed: { isPrivate: boolean; updatedAt: number };
+      confirmed: {
+        isPrivate: boolean;
+        updatedAt: number;
+        updatedAtIso?: string;
+      };
       newestChange: symbol;
       running: number;
     }
@@ -84,6 +89,7 @@ export class GlobalUINoteActionsController {
             confirmed: {
               isPrivate: (annotation as AnnotationEntity).private === true,
               updatedAt: annotation.updated_at,
+              updatedAtIso: parseUpdatedAtIso(annotation.updated_at_iso),
             },
             newestChange: change,
             running: 0,
@@ -91,7 +97,11 @@ export class GlobalUINoteActionsController {
           changes.newestChange = change;
           changes.running += 1;
           this.privacyChanges.set(noteId, changes);
-          const showPrivacy = (value: boolean, updatedAt: number) => {
+          const showPrivacy = (
+            value: boolean,
+            updatedAt: number,
+            updatedAtIso?: string,
+          ) => {
             // The note or the account can change while the request runs.
             if (this.state.user?.id !== userId) return;
             const current = this.state.contentEntities[noteId];
@@ -100,6 +110,8 @@ export class GlobalUINoteActionsController {
               ...current,
               updated_at: updatedAt,
             };
+            if (updatedAtIso !== undefined) next.updated_at_iso = updatedAtIso;
+            else delete next.updated_at_iso;
             if (value) next.private = true;
             else delete next.private;
             this.deps.setSharedState({
@@ -109,7 +121,7 @@ export class GlobalUINoteActionsController {
               },
             });
           };
-          showPrivacy(isPrivate, changedAt);
+          showPrivacy(isPrivate, changedAt, undefined);
 
           yield* Effect.tryPromise({
             try: () =>
@@ -120,9 +132,41 @@ export class GlobalUINoteActionsController {
               }),
             catch: (error) => error,
           }).pipe(
-            Effect.tap(() =>
+            Effect.tap((result) =>
               Effect.sync(() => {
-                changes.confirmed = { isPrivate, updatedAt: changedAt };
+                const serverUpdatedAtIso = parseUpdatedAtIso(
+                  result && typeof result === "object"
+                    ? (result as { updatedAtIso?: unknown }).updatedAtIso
+                    : undefined,
+                );
+                const rawUpdatedAt =
+                  result && typeof result === "object"
+                    ? (result as { updatedAt?: unknown }).updatedAt
+                    : undefined;
+                const serverUpdatedAt =
+                  typeof rawUpdatedAt === "number" &&
+                  Number.isFinite(rawUpdatedAt)
+                    ? rawUpdatedAt
+                    : serverUpdatedAtIso
+                      ? Date.parse(serverUpdatedAtIso)
+                      : undefined;
+                changes.confirmed = {
+                  isPrivate,
+                  updatedAt: serverUpdatedAt ?? changedAt,
+                  updatedAtIso: serverUpdatedAtIso,
+                };
+                if (
+                  changes.newestChange === change &&
+                  serverUpdatedAt !== undefined
+                ) {
+                  const current = this.state.contentEntities[noteId];
+                  if (
+                    current?.type === "annotation" &&
+                    current.updated_at === changedAt
+                  ) {
+                    showPrivacy(isPrivate, serverUpdatedAt, serverUpdatedAtIso);
+                  }
+                }
               }),
             ),
             Effect.tapError((error) =>
@@ -132,11 +176,15 @@ export class GlobalUINoteActionsController {
                   this.deps.closedViewUpdates.apply(() => {
                     const { confirmed } = changes;
                     const current = this.state.contentEntities[noteId];
+                    const keepChangedAt = current?.updated_at === changedAt;
                     showPrivacy(
                       confirmed.isPrivate,
-                      current?.updated_at === changedAt
+                      keepChangedAt
                         ? confirmed.updatedAt
                         : (current?.updated_at ?? changedAt),
+                      keepChangedAt
+                        ? confirmed.updatedAtIso
+                        : parseUpdatedAtIso(current?.updated_at_iso),
                     );
                   });
                 }

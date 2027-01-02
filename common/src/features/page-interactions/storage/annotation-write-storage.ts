@@ -1,6 +1,8 @@
 import { Effect } from "effect";
+import { parseUpdatedAtIso } from "@app/common/features/annotations/types";
 import type { AnnotationEntity } from "@app/common/features/page-interactions/types";
 import type { CommonDataClient } from "@app/common/features/core/database/database-client-types";
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
 import { readDatabaseRow } from "@app/common/features/core/storage/database-row-read";
 import { getNowIso } from "@app/common/features/core/database/database-helpers";
 import { toCommonJson } from "@app/common/features/core/utils/content/content-entity-row-normalization";
@@ -9,23 +11,37 @@ import {
   findLibraryEntryId,
 } from "./library-entry-lookup-storage";
 
-export async function setAnnotationPrivate(
+export function setAnnotationPrivate(
   db: CommonDataClient,
   params: {
     annotationId: string;
     isPrivate: boolean;
   },
-): Promise<void> {
-  const { error } = await db.rpc("set_annotation_private", {
-    p_annotation_id: params.annotationId,
-    p_is_private: params.isPrivate,
-  });
+): Promise<string | undefined> {
+  return runBoundaryEffect(
+    Effect.gen(function* () {
+      const { data, error } = yield* Effect.tryPromise({
+        try: () =>
+          Promise.resolve(
+            db.rpc("set_annotation_private", {
+              p_annotation_id: params.annotationId,
+              p_is_private: params.isPrivate,
+            }),
+          ),
+        catch: (err) => err,
+      });
 
-  if (error) {
-    throw new Error(
-      `Failed to set annotation privacy for ${params.annotationId}: ${error.message}`,
-    );
-  }
+      if (error) {
+        return yield* Effect.fail(
+          new Error(
+            `Failed to set annotation privacy for ${params.annotationId}: ${error.message}`,
+          ),
+        );
+      }
+
+      return parseUpdatedAtIso(data);
+    }),
+  );
 }
 
 /**
