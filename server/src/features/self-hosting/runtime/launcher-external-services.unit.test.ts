@@ -1,0 +1,88 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Effect } from "effect";
+import { expect, it, onTestFinished } from "vitest";
+import { loadLauncherConfig } from "../../../../launcher/config.mjs";
+import { applyRuntimeModeOverrides } from "../../../../launcher/service-overrides.mjs";
+import { buildServiceRegistry } from "../../../../launcher/services.mjs";
+
+async function loadRegistry(envContent: string, mode: "local" | "self-hosted") {
+  const homeDir = await mkdtemp(path.join(tmpdir(), "memex-ext-svc-"));
+  onTestFinished(() => rm(homeDir, { recursive: true, force: true }));
+  const envFile = path.join(homeDir, "memex.env");
+  await writeFile(
+    envFile,
+    [
+      `JWT_SECRET=${"a".repeat(48)}`,
+      "SERVICE_ROLE_KEY=test-service-role-key",
+      "ANON_KEY=test-anon-key",
+      "POSTGRES_PASSWORD=test-postgres-password",
+      "QDRANT_API_KEY=test-qdrant-api-key",
+      "MEMEX_PUBLIC_ORIGIN=https://memex.example.com",
+      envContent,
+    ].join("\n"),
+  );
+  const config = await loadLauncherConfig({
+    mode,
+    homeDir,
+    envFile,
+  });
+  const registry = await Effect.runPromise(
+    Effect.flatMap(buildServiceRegistry(config), (base) =>
+      applyRuntimeModeOverrides(base, config),
+    ),
+  );
+  return { config, registry };
+}
+
+it("omits external postgres and qdrant from the self-hosted launcher registry", async () => {
+  const { config, registry } = await loadRegistry(
+    [
+      "POSTGRES_HOST=postgres",
+      "POSTGRES_PORT=5432",
+      "QDRANT_URL=http://qdrant:6333",
+    ].join("\n"),
+    "self-hosted",
+  );
+
+  expect(config.externalPostgres).toBe(true);
+  expect(config.externalQdrant).toBe(true);
+  expect(config.externalServices).toEqual(["postgres", "qdrant"]);
+  expect(config.sharedRuntimeEnv.QDRANT_PRIVATE_HTTP_HOST).toBe("qdrant");
+  expect(registry.has("postgres")).toBe(false);
+  expect(registry.has("qdrant")).toBe(false);
+  expect(registry.has("core")).toBe(true);
+  expect(registry.has("rest")).toBe(true);
+  expect(registry.has("realtime")).toBe(true);
+  expect(registry.has("gateway")).toBe(true);
+  for (const service of registry.values()) {
+    expect(service.dependsOn).not.toContain("postgres");
+    expect(service.dependsOn).not.toContain("qdrant");
+  }
+  expect(registry.get("rest")?.env.PGRST_DB_URI).toContain("@postgres:5432/");
+  expect(registry.get("realtime")?.env.DB_HOST).toBe("postgres");
+  expect(registry.get("core")?.env.MEMEX_AUTH_PGHOST).toBe("postgres");
+});
+
+it("keeps local postgres and qdrant in self-hosted loopback mode", async () => {
+  const { config, registry } = await loadRegistry("", "self-hosted");
+
+  expect(config.externalPostgres).toBe(false);
+  expect(config.externalQdrant).toBe(false);
+  expect(config.externalServices).toEqual([]);
+  expect(registry.has("postgres")).toBe(true);
+  expect(registry.has("qdrant")).toBe(true);
+});
+
+it("never marks local development services as external", async () => {
+  const { config, registry } = await loadRegistry(
+    "POSTGRES_HOST=postgres\nQDRANT_URL=http://qdrant:6333",
+    "local",
+  );
+
+  expect(config.externalPostgres).toBe(false);
+  expect(config.externalQdrant).toBe(false);
+  expect(registry.has("postgres")).toBe(true);
+  expect(registry.has("qdrant")).toBe(true);
+});

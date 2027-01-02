@@ -33,6 +33,10 @@ import {
   domainOrigin,
   parsePublicOrigin,
 } from "../../../../server/launcher/public-origin.mjs";
+import {
+  readExternalServiceEnvironment,
+  readReleaseMetadata,
+} from "./external-env.mjs";
 
 export { DEFAULT_PUBLIC_ORIGIN, parsePublicOrigin };
 export const DEFAULT_INSTANCE_NAME = "My Memex";
@@ -58,51 +62,7 @@ export function buildQdrantEnvironment(currentEnvironment = {}) {
   };
 }
 
-function releaseMetadata() {
-  const optional = (name, fallback = "") =>
-    process.env[name]?.trim() || fallback;
-
-  const serverVersion = optional("MEMEX_SERVER_VERSION", "0.0.0");
-  const minExtensionVersion = optional("MEMEX_MIN_EXTENSION_VERSION", "0.0.0");
-  const recommendedExtensionVersion = optional(
-    "MEMEX_RECOMMENDED_EXTENSION_VERSION",
-    "0.0.0",
-  );
-  const schemaVersion = optional("MEMEX_SCHEMA_VERSION", "0");
-  const releaseManifestUrl = optional(
-    "MEMEX_RELEASE_MANIFEST_URL",
-    "https://releases.memex.garden/self-hosted/manifest.json",
-  );
-  const releaseKeyId = optional("MEMEX_RELEASE_KEY_ID", "memex-release-v1");
-
-  for (const [name, value] of [
-    ["server", serverVersion],
-    ["minimum extension", minExtensionVersion],
-    ["recommended extension", recommendedExtensionVersion],
-  ]) {
-    const parts = value.split(".");
-    if (
-      parts.length < 3 ||
-      parts.length > 4 ||
-      parts.some((part) => !/^\d+$/.test(part) || Number(part) > 65_535)
-    ) {
-      throw new Error(`Installer ${name} version is invalid`);
-    }
-  }
-  if (!Number.isInteger(Number(schemaVersion)) || Number(schemaVersion) < 0) {
-    throw new Error("Installer schema version is invalid");
-  }
-  void new URL(releaseManifestUrl);
-
-  return {
-    serverVersion,
-    minExtensionVersion,
-    recommendedExtensionVersion,
-    schemaVersion,
-    releaseManifestUrl,
-    releaseKeyId,
-  };
-}
+const releaseMetadata = () => readReleaseMetadata(process.env);
 
 // The instance's database password, signing secret and project keys. Values
 // already in the env file are kept, so a re-run never changes them.
@@ -227,9 +187,14 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
           detectedOrigin,
       );
       publicOrigin = originValues.MEMEX_PUBLIC_ORIGIN;
+      const externalEnv = readExternalServiceEnvironment(process.env);
       const credentials = deriveInstanceCredentials(
         {
           ...currentEnvironment,
+          ...(externalEnv.POSTGRES_PASSWORD &&
+          !currentEnvironment.POSTGRES_PASSWORD
+            ? { POSTGRES_PASSWORD: externalEnv.POSTGRES_PASSWORD }
+            : {}),
           ...(existingRecoveryKey
             ? { MEMEX_BACKUP_PASSPHRASE: existingRecoveryKey }
             : {}),
@@ -258,6 +223,18 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
         ...originValues,
         ...(process.env.MEMEX_DOCKER_INGRESS
           ? { MEMEX_DOCKER_INGRESS: process.env.MEMEX_DOCKER_INGRESS }
+          : {}),
+        ...(externalEnv.POSTGRES_HOST
+          ? { POSTGRES_HOST: externalEnv.POSTGRES_HOST }
+          : {}),
+        ...(externalEnv.POSTGRES_PORT
+          ? { POSTGRES_PORT: externalEnv.POSTGRES_PORT }
+          : {}),
+        ...(externalEnv.MEMEX_UPDATER_URL
+          ? { MEMEX_UPDATER_URL: externalEnv.MEMEX_UPDATER_URL }
+          : {}),
+        ...(externalEnv.MEMEX_UPDATER_TOKEN_FILE
+          ? { MEMEX_UPDATER_TOKEN_FILE: externalEnv.MEMEX_UPDATER_TOKEN_FILE }
           : {}),
         ...credentials.instanceSecrets,
         MEMEX_AUTH_MODE: "serve",
@@ -329,6 +306,17 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
           credentials.serviceSecrets.BACKGROUND_WORKER_SERVICE_TOKEN,
         ...buildQdrantEnvironment({
           ...currentEnvironment,
+          ...(externalEnv.QDRANT_URL
+            ? { QDRANT_URL: externalEnv.QDRANT_URL }
+            : {}),
+          ...(externalEnv.QDRANT_PRIVATE_HTTP_HOST
+            ? {
+                QDRANT_PRIVATE_HTTP_HOST: externalEnv.QDRANT_PRIVATE_HTTP_HOST,
+              }
+            : {}),
+          ...(externalEnv.QDRANT_API_KEY
+            ? { QDRANT_API_KEY: externalEnv.QDRANT_API_KEY }
+            : {}),
           JWT_SECRET: credentials.all.JWT_SECRET,
         }),
         AI_ACTION_SIGNING_KEY: credentials.serviceSecrets.AI_ACTION_SIGNING_KEY,

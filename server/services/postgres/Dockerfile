@@ -35,6 +35,7 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*; \
     pgbackrest version; \
     dumb-init --version; \
+    sed -i '/^schema = pg_catalog$/d' "/usr/share/postgresql/$PG_MAJOR/extension/pg_cron.control"; \
     install -d -m 0750 -o postgres -g postgres /etc/pgbackrest; \
     install -m 0640 -o postgres -g postgres /dev/null /etc/pgbackrest/pgbackrest.conf; \
     mv /usr/local/bin/docker-entrypoint.sh /usr/local/bin/postgres-docker-entrypoint.sh

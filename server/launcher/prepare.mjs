@@ -348,7 +348,7 @@ export const prepareStack = Effect.fnUntraced(function* ({
           },
           log,
         );
-    yield* runMigrationsAndProvisionLogins(config, log);
+    yield* runMigrationsAndProvisionLogins(config, log, migrationsDir);
     if (seedRealtime) yield* seedRealtime();
     log("Prepare complete.");
     return;

@@ -23,6 +23,7 @@ import {
   readReleaseVersion,
 } from "./local-environment.mjs";
 import { resolveLauncherPorts } from "./launcher-ports.mjs";
+import { resolveExternalServices } from "./external-services.mjs";
 export {
   privateWrite,
   readJson,
@@ -163,6 +164,7 @@ export const loadLauncherConfigEffect = Effect.fnUntraced(function* (
   const qdrantUrl =
     env.QDRANT_URL?.trim() ||
     `${qdrantUseTls ? "https" : "http"}://127.0.0.1:${ports.qdrant}`;
+  const external = resolveExternalServices({ mode, env, pgHost, qdrantUrl });
 
   const qdrantTlsDir = path.join(dataDir, "qdrant-tls");
   const qdrantCertPath = path.join(qdrantTlsDir, "cert.pem");
@@ -314,7 +316,7 @@ export const loadLauncherConfigEffect = Effect.fnUntraced(function* (
       env.MEMEX_TRANSCRIPTION_RUNTIME_URL?.trim() || workersOrigin,
     QDRANT_URL: qdrantUrl,
     QDRANT_PRIVATE_HTTP_HOST:
-      env.QDRANT_PRIVATE_HTTP_HOST?.trim() || "127.0.0.1",
+      env.QDRANT_PRIVATE_HTTP_HOST?.trim() || external.qdrantHost,
     QDRANT_API_KEY: credentials.qdrantApiKey,
     QDRANT_COLLECTION: env.QDRANT_COLLECTION?.trim() || "memex_search_v1",
     QDRANT_NAMED_ENTITIES_COLLECTION:
@@ -372,6 +374,9 @@ export const loadLauncherConfigEffect = Effect.fnUntraced(function* (
     pgHost,
     pgDatabase,
     pgUser,
+    externalPostgres: external.externalPostgres,
+    externalQdrant: external.externalQdrant,
+    externalServices: external.externalServices,
     superuserDatabaseUrl,
     restDatabasePassword,
     apiOrigin,
