@@ -1,0 +1,128 @@
+name: Live YouTube check
+
+# Opens the real YouTube with the extension every few hours, and keeps one open
+# issue while YouTube lacks something that the extension needs. It never blocks
+# a release or a merge, because YouTube can change or refuse a computer at any
+# time. See docs/agents/e2e-testing.md.
+on:
+  schedule:
+    - cron: "41 */4 * * *"
+  workflow_dispatch:
+  # Shows that a change of the check itself works on GitHub's computers.
+  pull_request:
+    paths:
+      - .github/workflows/live-youtube.yml
+      - common/src/features/social-media/utils/youtube-page-elements.ts
+      - scripts/live-youtube-verdict.ts
+      - testing/e2e/extension/youtube-elements.ts
+      - testing/e2e/live-youtube.config.ts
+      - testing/e2e/live/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-youtube-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  look:
+    name: Look at YouTube
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The test backend needs the history of `main`.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Set up pinned Node, pnpm and dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      # A push to `main` saved this build. The check builds what is missing.
+      - name: Make the key of the test build
+        id: build-key
+        run: |
+          key=$(node testing/e2e/scripts/backend-namespace.mjs build-key)
+          echo "key=e2e-build-$RUNNER_OS-$RUNNER_ARCH-$key" >> "$GITHUB_OUTPUT"
+
+      - name: Get the test build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/e2e/_build
+          key: ${{ steps.build-key.outputs.key }}
+
+      - name: Get the backend programs
+        uses: ./.github/actions/backend-programs
+
+      - name: Install the browser
+        run: pnpm run test:e2e:install
+
+      # Ubuntu blocks the sandbox of a Chrome that no package installed.
+      - name: Let Chrome start with its sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The findings decide, not the tests: a blocked page also fails a test.
+      - name: Open YouTube with the extension
+        continue-on-error: true
+        run: pnpm run test:live-youtube
+
+      - name: Keep the findings and pictures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-youtube
+          path: |
+            testing/e2e/.artifacts/live-youtube-findings.jsonl
+            testing/e2e/.artifacts/live-youtube
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 7
+
+      - name: Show the result
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: node scripts/live-youtube-verdict.ts testing/e2e/.artifacts/live-youtube-findings.jsonl
+
+  report:
+    name: Report the result
+    needs: look
+    # Without findings the check could not look, which also counts.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the report script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts
+
+      - name: Set up the pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Get the findings
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: live-youtube
+          path: findings
+
+      # Fails without a good result, so that the last run that passed is the
+      # last time that everything was there.
+      - name: Update the issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAINTAINERS: ${{ vars.TEMPLATE_MAINTAINERS }}
+          BLACK_BOX_WEBHOOK_URL: ${{ secrets.BLACK_BOX_WEBHOOK_URL }}
+        run: node scripts/live-youtube-verdict.ts findings/live-youtube-findings.jsonl --report

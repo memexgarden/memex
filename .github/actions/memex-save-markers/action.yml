@@ -1,0 +1,151 @@
+name: Save the markers of passed jobs
+description: Saves a marker for each job that ran, so that the same input files can skip it. Call it only after the required jobs passed.
+inputs:
+  plan:
+    description: The outputs of the action ci-plan as JSON.
+    required: true
+  browser-only:
+    description: '"true" saves only the markers of the browser tests and live start, before the other jobs end.'
+    default: "false"
+  reduced:
+    description: '"true" on an unlabelled draft run, which saves only the four app suite markers.'
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Make the markers
+      id: eligible
+      env:
+        PLAN: ${{ inputs.plan }}
+        BROWSER_ONLY: ${{ inputs.browser-only }}
+        REDUCED: ${{ inputs.reduced }}
+      shell: bash
+      run: |
+        for job in client server-unit backend mobile-provider scripts browser live-start; do
+          in_scope=$(jq -nr --arg job "$job" '
+            if env.REDUCED == "true" then
+              env.BROWSER_ONLY != "true" and ($job == "client" or $job == "server-unit" or $job == "backend" or $job == "mobile-provider")
+            elif env.BROWSER_ONLY == "true" then
+              ($job == "browser" or $job == "live-start")
+            elif env.GITHUB_REF == "refs/heads/main" then
+              true
+            else
+              ($job != "browser" and $job != "live-start")
+            end')
+          [ "$in_scope" = "true" ] || continue
+          if jq -e --arg job "$job" '
+            ((.[$job + "-tests"] // "") == "") and
+            (.[$job + "-passed"] != "true" or env.GITHUB_REF == "refs/heads/main")
+          ' <<< "$PLAN" >/dev/null; then
+            echo "$job=true" >> "$GITHUB_OUTPUT"
+            mkdir -p ".$job-passed"
+            touch ".$job-passed/marker"
+          elif jq -e --arg job "$job" '
+            env.GITHUB_REF != "refs/heads/main" and
+            ((.[$job + "-tests"] // "") != "") and
+            .[$job + "-passed"] != "true"
+          ' <<< "$PLAN" >/dev/null; then
+            echo "$job-selected=true" >> "$GITHUB_OUTPUT"
+            mkdir -p ".$job-selected"
+            touch ".$job-selected/marker"
+          fi
+        done
+
+    # A run on `main` saves each full marker again, because a pull request can
+    # restore only its own caches and those of `main`.
+    - name: Save the marker of the client tests
+      if: ${{ steps.eligible.outputs.client == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .client-passed
+        key: ${{ fromJSON(inputs.plan).client-key }}
+
+    - name: Save the selected marker of the client tests
+      if: ${{ steps.eligible.outputs.client-selected == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .client-selected
+        key: ${{ fromJSON(inputs.plan).client-selected-key }}
+
+    - name: Save the marker of the server unit tests
+      if: ${{ steps.eligible.outputs.server-unit == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .server-unit-passed
+        key: ${{ fromJSON(inputs.plan).server-unit-key }}
+
+    - name: Save the selected marker of the server unit tests
+      if: ${{ steps.eligible.outputs.server-unit-selected == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .server-unit-selected
+        key: ${{ fromJSON(inputs.plan).server-unit-selected-key }}
+
+    - name: Save the marker of the backend integration tests
+      if: ${{ steps.eligible.outputs.backend == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .backend-passed
+        key: ${{ fromJSON(inputs.plan).backend-key }}
+
+    - name: Save the selected marker of the backend integration tests
+      if: ${{ steps.eligible.outputs.backend-selected == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .backend-selected
+        key: ${{ fromJSON(inputs.plan).backend-selected-key }}
+
+    - name: Save the marker of the mobile, provider and common tests
+      if: ${{ steps.eligible.outputs.mobile-provider == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .mobile-provider-passed
+        key: ${{ fromJSON(inputs.plan).mobile-provider-key }}
+
+    - name: Save the selected marker of the mobile, provider and common tests
+      if: ${{ steps.eligible.outputs.mobile-provider-selected == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .mobile-provider-selected
+        key: ${{ fromJSON(inputs.plan).mobile-provider-selected-key }}
+
+    - name: Save the marker of the script tests
+      if: ${{ steps.eligible.outputs.scripts == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .scripts-passed
+        key: ${{ fromJSON(inputs.plan).scripts-key }}
+
+    # Elsewhere the job "Browser tests and live start" saves these two earlier.
+    - name: Save the marker of the browser tests
+      if: ${{ steps.eligible.outputs.browser == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .browser-passed
+        key: ${{ fromJSON(inputs.plan).browser-key }}
+
+    - name: Save the selected marker of the browser tests
+      if: ${{ steps.eligible.outputs.browser-selected == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .browser-selected
+        key: ${{ fromJSON(inputs.plan).browser-selected-key }}
+
+    - name: Save the marker of the live start
+      if: ${{ steps.eligible.outputs.live-start == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .live-start-passed
+        key: ${{ fromJSON(inputs.plan).live-start-key }}

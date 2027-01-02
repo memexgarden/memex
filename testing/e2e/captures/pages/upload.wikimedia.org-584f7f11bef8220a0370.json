@@ -1,0 +1,25 @@
+{
+  "provenance": {
+    "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c6/Sourdough_Bread_Loaf.jpg/500px-Sourdough_Bread_Loaf.jpg",
+    "provider": "upload.wikimedia.org",
+    "capturedAt": "2026-12-27T15:42:24.252Z",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c6/Sourdough_Bread_Loaf.jpg/500px-Sourdough_Bread_Loaf.jpg",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "image/jpeg",
+      "last-modified": "Sat, 26 Sep 2026 11:00:07 GMT"
+    },
+    "gzipBodyFile": "upload.wikimedia.org-584f7f11bef8220a0370.image.gz"
+  }
+}

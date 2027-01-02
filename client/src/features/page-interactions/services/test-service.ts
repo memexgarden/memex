@@ -1,0 +1,31 @@
+import { Effect } from "effect";
+import type { PageEntity } from "@app/common/features/page-interactions/types";
+import type { PageInteractionsServiceInterface } from "./types";
+
+export class TestPageInteractionsServices implements PageInteractionsServiceInterface {
+  getPageEntityDataFromTab: PageInteractionsServiceInterface["getPageEntityDataFromTab"] =
+    (_tabId) =>
+      Effect.sync(() => ({
+        id: "test-page-id",
+        type: "web" as const,
+        tag_ids: [],
+        title: "Test Page",
+        url: "https://example.com",
+        normalized_url: "https://example.com",
+        created_at: Date.now(),
+        updated_at: Date.now(),
+      })) satisfies Effect.Effect<Partial<PageEntity>>;
+
+  getCurrentWindowTabs: PageInteractionsServiceInterface["getCurrentWindowTabs"] =
+    () =>
+      Effect.succeed([
+        { id: 1, title: "Test Page", url: "https://example.com" },
+      ]);
+
+  extractPageContentFromTabId: PageInteractionsServiceInterface["extractPageContentFromTabId"] =
+    (_tabId) =>
+      Effect.succeed({
+        cleanedHtml: "<html><body>Test page content</body></html>",
+        innerText: "Test page content",
+      });
+}

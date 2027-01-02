@@ -1,0 +1,155 @@
+name: Test Android
+description: Build the Release APK and run the complete phone suite on an isolated backend.
+inputs:
+  stripe-secret-key:
+    description: Stripe test key for the isolated backend
+    default: ""
+  store-build:
+    description: Set store versions and check release notes before testing
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Enable KVM for Android emulator
+      shell: bash
+      run: |
+        if [ ! -e /dev/kvm ]; then
+          echo "::error::/dev/kvm is unavailable on this runner; hardware-accelerated Android emulator cannot start."
+          exit 1
+        fi
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+
+    - name: Set up Java 17
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+
+    - name: Set up Node, pnpm, and dependencies
+      uses: ./.github/actions/setup-ci-deps
+      with:
+        save-cache: "false"
+
+    - name: Install standalone railway service dependencies
+      shell: bash
+      run: |
+        for svc in auth storage-gateway; do
+          pnpm --pm-on-fail=ignore --dir "server/services/railway/$svc" install --frozen-lockfile --prod --ignore-workspace
+        done
+
+    - name: Validate release notes and set Android version
+      if: ${{ inputs.store-build == 'true' }}
+      shell: bash
+      run: |
+        node scripts/deploy/release/check-release-notes.mjs --validate
+        node scripts/deploy/release/set-release-versions.mjs --targets mobile-native-android
+        pnpm run sync:release-version
+        vc=$(node -e 'const fs=require("node:fs"),r=JSON.parse(fs.readFileSync("config/release-version.json","utf8")),a=JSON.parse(fs.readFileSync("client/touchpoints/mobile/app.base.json","utf8")),v=String(r.mobileApp?.android?.versionCode??a.expo?.android?.versionCode??process.env.GITHUB_RUN_NUMBER??"");if(!/^\d+$/.test(v))throw new Error("Invalid Android versionCode: "+v);process.stdout.write(v);')
+        echo "ANDROID_VERSION_CODE=$vc" >> "$GITHUB_ENV"
+
+    - name: Cache backend launcher programs
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .cache/native-backend/programs
+        key: native-programs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/launcher/manifest.json') }}
+
+    - name: Cache Gradle downloads
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('client/touchpoints/mobile/package.json', 'pnpm-lock.yaml') }}
+        restore-keys: gradle-${{ runner.os }}-
+
+    - name: Compute E2E backend build key
+      id: e2e_build_key
+      shell: bash
+      run: echo "key=e2e-build-${RUNNER_OS}-${RUNNER_ARCH}-$(node testing/e2e/scripts/backend-namespace.mjs build-key)" >> "$GITHUB_OUTPUT"
+
+    - name: Build and cache E2E backend and web app
+      uses: ./.github/actions/test-build
+      with:
+        key: ${{ steps.e2e_build_key.outputs.key }}
+
+    - name: Start isolated E2E namespace
+      env:
+        E2E_STRIPE_SECRET_KEY: ${{ inputs.stripe-secret-key }}
+      shell: bash
+      run: |
+        mkdir -p .cache/native-backend/programs ".cache/e2e/${E2E_NS}"
+        chmod 700 ".cache/e2e/${E2E_NS}"
+        keys=".cache/e2e/${E2E_NS}/provider-keys.env"
+        : > "$keys" && chmod 600 "$keys"
+        [ -z "$E2E_STRIPE_SECRET_KEY" ] || printf 'STRIPE_SECRET_KEY=%s\n' "$E2E_STRIPE_SECRET_KEY" >> "$keys"
+        pnpm run e2e:ns up "$E2E_NS" --port-offset "$E2E_PORT_OFFSET" --no-seed --no-optional
+
+    - name: Prebuild Android and build Release emulator APK
+      env:
+        EXPO_MOBILE_APP_PLATFORM: android
+        ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
+      shell: bash
+      run: |
+        pnpm --dir client/touchpoints/mobile exec expo prebuild --platform android --clean --no-install
+        node testing/e2e/mobile/scripts/build-app.mjs "$E2E_NS" android
+        test -f ".cache/e2e/${E2E_NS}-app/android/memex.apk"
+
+    - name: Run native mobile E2E suite on Android Emulator
+      uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+      env:
+        E2E_NAMESPACE: ${{ env.E2E_NS }}
+        E2E_MOBILE_PLATFORM: android
+        E2E_MOBILE_PROVIDER: testing/e2e/mobile/ci-device-provider.ts
+        E2E_MOBILE_APP_ID: garden.memex.mobile
+        E2E_MOBILE_APP_PATH: ${{ github.workspace }}/.cache/e2e/${{ env.E2E_NS }}-app/android/memex.apk
+      with:
+        # The WebView of the Android 36 images (133 and 134) can stop updating
+        # its accessibility tree after a reload. This image has WebView 145.
+        api-level: "37.0"
+        target: google_apis
+        arch: x86_64
+        profile: pixel_6
+        cores: 4
+        # The emulator draws with the processor. This screen keeps the layout of
+        # a Pixel 6 with fewer than half the pixels, so taps arrive in time.
+        pre-emulator-launch-script: |
+          sed -i -E '/^hw\.lcd\.(width|height|density) *=/d' "${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini"
+          printf 'hw.lcd.width=720\nhw.lcd.height=1600\nhw.lcd.density=280\n' >> "${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini"
+        ram-size: 4096M
+        heap-size: 1024M
+        disk-size: 4096M
+        emulator-options: -no-snapshot-save -no-window -gpu software -noaudio -no-boot-anim -camera-back none
+        disable-animations: true
+        # The action runs each line in its own shell, so the settings are in env.
+        script: pnpm run test:e2e:mobile
+
+    - name: Fail when the fake OpenRouter had no answer
+      shell: bash
+      run: |
+        node --input-type=module -e '
+          import { unansweredRequests } from "./testing/e2e/scripts/unanswered-requests.mjs";
+          const requests = unansweredRequests(`.cache/e2e/${process.env.E2E_NS}/state/logs`);
+          if (requests.length) throw new Error(`The fake OpenRouter had no answer for ${requests.length} request(s).`);
+        '
+
+    - name: Upload Android E2E artifacts on failure
+      if: ${{ failure() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: mobile-e2e-android-${{ github.job }}-${{ github.run_id }}
+        path: testing/e2e/.artifacts/mobile
+        include-hidden-files: true
+        if-no-files-found: ignore
+        retention-days: 7
+
+    - name: Tear down E2E namespace
+      if: ${{ always() }}
+      shell: bash
+      run: |
+        [ ! -d ".cache/e2e/${E2E_NS}" ] || pnpm run e2e:ns destroy "$E2E_NS"
+        rm -rf ".cache/e2e/${E2E_NS}-app"

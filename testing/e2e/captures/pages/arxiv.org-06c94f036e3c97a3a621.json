@@ -1,0 +1,27 @@
+{
+  "provenance": {
+    "source": "https://arxiv.org/list/cs.CV/recent",
+    "provider": "arxiv.org",
+    "capturedAt": "2026-12-27T17:38:36.513Z",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://arxiv.org/list/cs.CV/recent",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "gzipBodyFile": "arxiv.org-06c94f036e3c97a3a621.html.gz"
+  }
+}

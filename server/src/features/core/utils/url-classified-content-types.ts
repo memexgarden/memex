@@ -1,0 +1,23 @@
+/** The server works out these types from the URL of a save. */
+export const URL_CLASSIFIED_CONTENT_TYPES = new Set<string>([
+  "web",
+  "substack",
+  "youtube",
+  "youtubeShorts",
+  "youtubeChannel",
+  "twitter",
+  "twitterProfile",
+  "instagram",
+  "instagramProfile",
+  "linkedin",
+  "linkedinProfile",
+  "linkedinCompany",
+  "tiktok",
+  "rumble",
+  "rumbleChannel",
+  "facebook",
+  "reddit",
+  "subreddit",
+  "chatgpt",
+  "claude",
+]);

@@ -1,0 +1,39 @@
+import { SaveInsufficientCreditsError } from "@app/common/features/entitlements/types";
+
+export { SaveInsufficientCreditsError };
+import type { BackendStorageModules } from "../../core/types";
+import type { FunctionHandlerDeps } from "../../core/handlers/types";
+
+const ENTITLEMENTS_UNAVAILABLE_ERROR =
+  "Could not verify your credits right now. Please retry in a moment or contact support if it keeps happening.";
+const ENTITLEMENTS_UNAVAILABLE_ERROR_CODE = "ENTITLEMENTS_UNAVAILABLE";
+
+export class EntitlementsUnavailableError extends Error {
+  readonly errorCode = ENTITLEMENTS_UNAVAILABLE_ERROR_CODE;
+
+  constructor(message = ENTITLEMENTS_UNAVAILABLE_ERROR) {
+    super(message);
+    this.name = "EntitlementsUnavailableError";
+  }
+}
+
+export async function hasUsageBalanceToStartStep(
+  storage: BackendStorageModules,
+  userId: string,
+  requiredUsageMicros: number,
+): Promise<boolean> {
+  void storage;
+  void userId;
+  void requiredUsageMicros;
+  return true;
+}
+
+// Who pays for enrichment work on an entity: the owner of a private entity,
+// otherwise the user whose request triggered the work. Shared content that
+// is processed without an acting user is not billed to anyone.
+export async function resolveBillingUserIdForEntity(params: {
+  deps: Pick<FunctionHandlerDeps, "userId">;
+  rowUserId?: string | null;
+}): Promise<string | null> {
+  return params.rowUserId?.trim() || params.deps.userId?.trim() || null;
+}

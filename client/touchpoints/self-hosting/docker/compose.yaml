@@ -1,0 +1,17 @@
+services:
+  memex:
+    image: ${MEMEX_IMAGE:-ghcr.io/memexgarden/memex:latest}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 3m
+    environment:
+      MEMEX_PUBLIC_ORIGIN: ${MEMEX_PUBLIC_ORIGIN:?Set the public HTTPS URL in .env}
+      MEMEX_DOCKER_INGRESS: proxy
+    ports:
+      - "127.0.0.1:${MEMEX_PORT:-8080}:8080"
+    volumes:
+      - memex-data:/data
+      - memex-backups:/backups
+volumes:
+  memex-data:
+  memex-backups:

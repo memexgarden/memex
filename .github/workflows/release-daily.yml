@@ -1,0 +1,217 @@
+name: Daily release
+
+# Runs daily phone tests outside the release-main lock, then dispatches
+# release.yml on the same commit so store builds share its run counter.
+# `release-timer.yml` starts it once a day.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit SHA on main to release (defaults to the newest commit whose CI passed)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Only one daily run at a time; phone tests stay outside release-main so they
+# never block hourly releases.
+concurrency:
+  group: release-daily
+  cancel-in-progress: false
+
+jobs:
+  confirm:
+    name: Confirm the start
+    uses: ./.github/workflows/release-confirm.yml
+    with:
+      repeatable: true
+    secrets: inherit
+
+  prepare:
+    name: Select commit and check iPhone test inputs
+    needs: confirm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+      has_commit: ${{ steps.select.outputs.should_run }}
+      run_ios_tests: ${{ steps.ios_check.outputs.run_ios_tests || 'false' }}
+      ios_inputs_hash: ${{ steps.ios_check.outputs.ios_inputs_hash || '' }}
+    steps:
+      - name: Check out release revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the release revision to be on main
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Release revision must be a commit on main."
+            exit 1
+          fi
+          test -f scripts/deploy/release/prepare-plan.mjs || {
+            echo "::error::This revision predates the scheduled release pipeline. Choose a newer commit on main."
+            exit 1
+          }
+
+      - name: Set up pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Select commit to test and release
+        id: select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_SHA: ${{ inputs.sha }}
+          REQUIRE_CI_PASSED: "true"
+          CADENCE: daily
+          REHEARSAL: "false"
+          LEDGER_FILE: ${{ runner.temp }}/release-ledger.json
+        run: node scripts/deploy/release/prepare-plan.mjs
+
+      - name: "Tested commit: ${{ steps.select.outputs.sha }}"
+        if: ${{ steps.select.outputs.should_run == 'true' }}
+        env:
+          RELEASE_SHA: ${{ steps.select.outputs.sha }}
+        # The dependencies must match the commit whose inputs are hashed.
+        run: git checkout --detach "$RELEASE_SHA"
+
+      - name: Set up Node, pnpm, and dependencies
+        if: ${{ steps.select.outputs.should_run == 'true' }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-cache: "false"
+
+      - name: Check whether iPhone tests need to run
+        id: ios_check
+        if: ${{ steps.select.outputs.should_run == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_SHA: ${{ steps.select.outputs.sha }}
+        run: |
+          set -euo pipefail
+          HASHES_FILE="$RUNNER_TEMP/release-hashes.json"
+          node scripts/deploy/release/target-hashes.mjs --ref "$RELEASE_SHA" > "$HASHES_FILE"
+          node scripts/deploy/release/phone-test-status.mjs ios-needed \
+            --hashes-file "$HASHES_FILE" \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: "iPhone tests skipped (inputs unchanged)"
+        if: ${{ steps.select.outputs.should_run == 'true' && steps.ios_check.outputs.run_ios_tests != 'true' }}
+        run: echo "iPhone tests skipped because iOS inputs are unchanged."
+
+  android:
+    name: Android phone tests
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_commit == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      E2E_NS: mobile-ci
+      E2E_PORT_OFFSET: "7000"
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Run the Android suite
+        uses: ./.github/actions/android-e2e
+        with:
+          stripe-secret-key: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+
+  ios:
+    name: iOS
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_commit == 'true' && needs.prepare.outputs.run_ios_tests == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-ios-tests.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      ios_inputs_hash: ${{ needs.prepare.outputs.ios_inputs_hash }}
+    secrets:
+      E2E_STRIPE_SECRET_KEY: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+
+  # The release that this run starts counts as automatic. So a person who runs
+  # only the failed phone tests again needs an approval here. The operations
+  # repository keeps the answer for each attempt, so in the first attempt nobody
+  # is asked twice.
+  confirm-dispatch:
+    name: Confirm the release
+    needs: [prepare, android, ios]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.has_commit == 'true' }}
+    uses: ./.github/workflows/release-confirm.yml
+    with:
+      repeatable: true
+    secrets: inherit
+
+  dispatch:
+    name: Start the daily release
+    needs: [prepare, android, ios, confirm-dispatch]
+    if: ${{ !cancelled() && needs.confirm-dispatch.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # GitHub can run this job alone again and would reuse the old answer.
+      - name: Refuse an attempt without its own confirmation
+        if: ${{ needs.confirm-dispatch.outputs.attempt != github.run_attempt }}
+        run: |
+          echo "::error::Run the job \"Confirm the release\" again, or start a new daily release."
+          exit 1
+
+      - name: Start the daily release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+          PHONE_TESTS_RUN: ${{ github.run_id }}
+        run: gh workflow run release.yml --ref main -f cadence=daily -f "sha=${RELEASE_SHA}" -f "phone_tests_run=${PHONE_TESTS_RUN}"
+
+  report:
+    # Keeps one open issue while the phone tests fail, because a failure pauses
+    # the phone updates and store builds.
+    name: Update phone test failure issue
+    needs: [prepare, android, ios]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.has_commit == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Daily phone tests failed on main
+      PASSED: ${{ needs.android.result == 'success' && (needs.ios.result == 'success' || needs.ios.result == 'skipped') }}
+      RESULT: "Android: ${{ needs.android.result }}. iPhone: ${{ needs.ios.result }}. Commit ${{ needs.prepare.outputs.sha }}. ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --state open --author app/github-actions --search "in:title \"$TITLE\"" --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ "$PASSED" = true ]; then
+            if [ -n "$number" ]; then gh issue close "$number" --comment "Passed. $RESULT"; fi
+          elif [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing. $RESULT"
+          else
+            gh issue create --title "$TITLE" --body "Phone updates and store builds of the failed platform stay paused until its tests pass. $RESULT"
+          fi

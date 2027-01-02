@@ -1,0 +1,188 @@
+import { Effect } from "effect";
+import type { TaskState } from "@app/common/features/core/logic/logic";
+import { LogicPlugin } from "@app/common/features/core/logic/logic-plugin";
+import { runTask } from "@app/common/features/core/logic/logic-task";
+import { parseConnectInstanceFrameMessage } from "@app/common/features/core/utils/instance/memex-services-contracts";
+import type { ErrorHandlingBackgroundRemoteInterface } from "@/features/error-handling/logic/types";
+import { getBootstrappedDocumentThemeSync } from "@/features/ui-theme/utils/ui-theme-bootstrap";
+import type {
+  AdminUpdateCredentials,
+  AdminUpdateServiceInterface,
+} from "../../services/types";
+import { submitInstanceWrite } from "../submit-instance-write";
+
+export type MemexGardenFrameState = {
+  /** memex.garden in a frame: the sign-in and the credit packs. Empty when closed. */
+  frameUrl: string;
+  /** As the framed page reports it; 0 until it shows something. */
+  frameHeight: number;
+  error: string | null;
+  leaveState: TaskState;
+  leaveError: string | null;
+};
+
+type Dependencies = {
+  adminUpdate: AdminUpdateServiceInterface;
+  errorHandling: ErrorHandlingBackgroundRemoteInterface;
+};
+
+type Session = {
+  credentials: () => Effect.Effect<AdminUpdateCredentials, unknown>;
+  /** The server keeps the account; the frame has closed. */
+  onConnected: () => void;
+};
+
+/**
+ * The memex.garden frame that connects the account of this server. The AI
+ * search setup and the account setting share it, so both save the same
+ * setting. Everything in the frame is a page of memex.garden.
+ */
+export class MemexGardenFramePlugin extends LogicPlugin<
+  Dependencies,
+  MemexGardenFrameState
+> {
+  private session: Session | null = null;
+  /** The saving of the connection that the framed page has announced. */
+  private connection: Promise<boolean> | null = null;
+
+  constructor(deps: Dependencies) {
+    super({
+      deps,
+      initialState: {
+        frameUrl: "",
+        frameHeight: 0,
+        error: null,
+        leaveState: "pristine",
+        leaveError: null,
+      },
+    });
+  }
+
+  protected async onInitialize(): Promise<void> {
+    window.addEventListener("message", this.handleFrameMessage, {
+      signal: this.signal,
+    });
+  }
+
+  /** Asks the server for a connect link; the caller reports and shows a failure. */
+  openEffect(session: Session): Effect.Effect<void, unknown> {
+    return Effect.gen({ self: this }, function* () {
+      const { signal } = this;
+      const credentials = yield* session.credentials();
+      if (signal.aborted) return;
+      const { connectUrl } =
+        yield* this.deps.adminUpdate.requestMemexServices(credentials);
+      // Each opening owns its confirmation even if the caller reuses the options.
+      this.session = { ...session };
+      this.connection = null;
+      this.setState({
+        frameUrl: this.withTheme(connectUrl),
+        frameHeight: 0,
+        error: null,
+        leaveState: "pristine",
+        leaveError: null,
+      });
+    });
+  }
+
+  /** A connection works also when the admin leaves before buying credits. */
+  close = (): void => {
+    const { session, connection } = this;
+    this.session = null;
+    this.connection = null;
+    this.setState({ frameUrl: "", frameHeight: 0, error: null });
+    if (session && connection) session.onConnected();
+  };
+
+  private handleFrameMessage = (event: MessageEvent<unknown>): void => {
+    const { frameUrl } = this.state;
+    if (!frameUrl || event.origin !== new URL(frameUrl).origin) return;
+    const message = parseConnectInstanceFrameMessage(event.data);
+    switch (message?.type) {
+      case "memex-services:height":
+        this.setState({ frameHeight: message.height });
+        break;
+      case "memex-services:connected":
+        void this.saveConnection();
+        break;
+      case "memex-services:done":
+        void this.leave();
+    }
+  };
+
+  /** Asks the server to keep the connection, which it checks with memex.garden. */
+  private saveConnection(): Promise<boolean> {
+    const { session } = this;
+    if (!session) return Promise.resolve(false);
+    this.connection ??= runTask({
+      task: () => this.saveConnectionEffect(session),
+      signal: this.signal,
+      deps: this.deps,
+      name: "saveConnection",
+    }).then((outcome) => outcome.kind === "success");
+    return this.connection;
+  }
+
+  private saveConnectionEffect(session: Session): Effect.Effect<void, unknown> {
+    const signal = this.signal;
+    // Rule W: saving the approved memex.garden connection finishes after unmount.
+    return Effect.uninterruptible(
+      Effect.gen({ self: this }, function* () {
+        const { balanceMicros } = yield* submitInstanceWrite({
+          signIn: session.credentials(),
+          write: (credentials) =>
+            this.deps.adminUpdate.confirmMemexServices(credentials),
+        });
+        if (balanceMicros === null) {
+          return yield* Effect.fail(
+            new Error("memex.garden does not know this server yet. Try again."),
+          );
+        }
+      }).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            this.reportConnectionFailure(error);
+            if (this.session !== session) return;
+            this.connection = null;
+            if (signal.aborted) return;
+            this.setState({
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }),
+        ),
+      ),
+    );
+  }
+
+  private reportConnectionFailure(error: unknown): void {
+    this.deps.errorHandling.events.emitDetached({
+      type: "captureError",
+      error,
+      options: {
+        context: "self-hosting:memex-account-save-connection",
+        errorClass: "yellow",
+      },
+    });
+  }
+
+  leave = (): Promise<void> =>
+    this.executeTask("leave", () =>
+      Effect.gen({ self: this }, function* () {
+        const { signal, session } = this;
+        this.setState({ error: null });
+        const saved = yield* Effect.promise(() => this.saveConnection());
+        if (!saved || signal.aborted || this.session !== session) return;
+        this.close();
+      }),
+    );
+
+  /** The frame cannot see the theme of this page. */
+  private withTheme(href: string): string {
+    const url = new URL(href);
+    url.searchParams.set(
+      "uiTheme",
+      getBootstrappedDocumentThemeSync() ?? "light",
+    );
+    return url.href;
+  }
+}

@@ -1,0 +1,278 @@
+import { Effect } from "effect";
+import type { UserSettings } from "@app/common/features/users/types";
+import { cacheRead, runCacheRead } from "@/features/core/utils/cache-read";
+import type { BackgroundModuleRemoteInterfaces } from "@/features/core/live/background-worker/types";
+import {
+  MOBILE_SYSTEM_TOOLTIP_KEY,
+  YOUTUBE_STORAGE_KEYS,
+} from "@/features/in-page-ui/types";
+import { withRpcSignal } from "@/features/web-extension-rpc/utils/with-rpc-signal";
+import type { RegisteredModule } from "@/features/web-extension-rpc/utils/web-extension-rpc";
+import type { OptionsContextType } from "@/features/core/live/options-script/types";
+import { getSiteButtonSite, isSameSiteUrl } from "./page-scope";
+import { createPageCalls, readPageAccount } from "./scoped-page-write";
+import { getPageVisibleSettings } from "./state-sync";
+import {
+  isPlainObject,
+  reject,
+  requireObject,
+  requireStringList,
+  toModule,
+} from "./scoped-module-sanitizers";
+import type { ResolvedMobileSidebarPageScope } from "../../types";
+
+type GlobalLogic = OptionsContextType["globalLogic"];
+
+export function createScopedSettingsModule(deps: {
+  bgModules: BackgroundModuleRemoteInterfaces;
+  globalLogic: GlobalLogic;
+  requireScope(): Promise<ResolvedMobileSidebarPageScope>;
+  /** The account that the page has; undefined is unknown, null is signed out. */
+  getPageUserId(): string | null | undefined;
+  answer<T>(scope: ResolvedMobileSidebarPageScope, value: T): T;
+}): RegisteredModule {
+  const { bgModules, globalLogic, requireScope, getPageUserId, answer } = deps;
+  const { pageCall, pageDeviceWrite, pageWrite } = createPageCalls({
+    globalLogic,
+    getPageUserId,
+    scopeAccess: { requireScope },
+  });
+
+  return toModule({
+    updateSettings: (params: unknown) => {
+      const account = readPageAccount({ globalLogic, getPageUserId });
+      return runCacheRead(
+        Effect.gen(function* () {
+          const scope = yield* cacheRead(() => requireScope());
+          yield* applyPageSettingsChangesEffect({
+            globalLogic,
+            requirePageAccount: () => account.require(),
+            pageUrl: scope.pageUrl,
+            params,
+          });
+          return yield* Effect.try({
+            try: () =>
+              answer(
+                scope,
+                getPageVisibleSettings(
+                  globalLogic.plugins.settings.state.settings,
+                  scope.pageUrl,
+                ),
+              ),
+            catch: (error) => error,
+          });
+        }),
+      );
+    },
+    disableYoutubeToolbar: pageWrite({
+      check: (scope) => {
+        if (getSiteButtonSite(scope.pageUrl) !== "youtube") {
+          reject("the YouTube toolbar");
+        }
+        return (account) => {
+          if (!account.expectedUserId) reject("the YouTube toolbar");
+          return cacheRead(() =>
+            bgModules.settings.disableYoutubeToolbar(account),
+          );
+        };
+      },
+      finish: (scope) => answer(scope, undefined),
+    }),
+    // These preferences belong to this device. Every website can call this
+    // module. A faked change of the system tooltip only shows or hides the
+    // phone's own selection menu, so the switch next to the text may write it.
+    // Reviewed: RX-18
+    getLocalSetting: pageCall({
+      check: (scope, key) => {
+        if (
+          key !== MOBILE_SYSTEM_TOOLTIP_KEY &&
+          (getSiteButtonSite(scope.pageUrl) !== "youtube" ||
+            (key !== YOUTUBE_STORAGE_KEYS.isInterfaceVisible &&
+              key !== YOUTUBE_STORAGE_KEYS.playbackSpeed))
+        ) {
+          reject("this local setting");
+        }
+        return () =>
+          cacheRead((signal) =>
+            withRpcSignal(bgModules.settings, signal).getLocalSetting(key),
+          );
+      },
+      finish: (scope, sent) => answer(scope, sent),
+    }),
+    setLocalSetting: pageDeviceWrite({
+      check: (scope, key, value) => {
+        if (
+          !(key === MOBILE_SYSTEM_TOOLTIP_KEY && typeof value === "boolean") &&
+          (getSiteButtonSite(scope.pageUrl) !== "youtube" ||
+            !(
+              (key === YOUTUBE_STORAGE_KEYS.isInterfaceVisible &&
+                typeof value === "boolean") ||
+              (key === YOUTUBE_STORAGE_KEYS.playbackSpeed &&
+                typeof value === "number" &&
+                Number.isFinite(value) &&
+                value > 0 &&
+                value <= 16)
+            ))
+        ) {
+          reject("this local setting");
+        }
+        return () =>
+          cacheRead(() => bgModules.settings.setLocalSetting(key, value));
+      },
+      finish: (scope) => answer(scope, undefined),
+    }),
+    getSettingsForSettingsRoute: pageCall({
+      check: (scope) =>
+        getSaveButtonSetting(scope.pageUrl)
+          ? () =>
+              cacheRead((signal) =>
+                withRpcSignal(
+                  bgModules.settings,
+                  signal,
+                ).getSettingsForSettingsRoute(),
+              )
+          : () => Effect.succeed(null),
+      finish: (scope, settings) => {
+        // Only the save button settings of the site the page is on.
+        const setting = getSaveButtonSetting(scope.pageUrl);
+        return answer(
+          scope,
+          settings && setting ? { [setting]: settings[setting] } : null,
+        );
+      },
+    }),
+  });
+}
+
+function getSaveButtonSetting(pageUrl: string) {
+  switch (getSiteButtonSite(pageUrl)) {
+    case "instagram":
+      return "instagramIntegration";
+    case "tiktok":
+      return "tiktokIntegration";
+    case "facebook":
+      return "facebookReelsIntegration";
+    case "youtube":
+      return "youtubeShortsIntegration";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Applies the part of a settings update from the page that it may make: the
+ * highlight tooltip on or off, block list entries of the page's own site,
+ * and the remembered highlight colour. Everything else is ignored.
+ */
+function applyPageSettingsChangesEffect({
+  globalLogic,
+  requirePageAccount,
+  pageUrl,
+  params,
+}: {
+  globalLogic: GlobalLogic;
+  /** Throws after another account signed in. */
+  requirePageAccount(): void;
+  pageUrl: string;
+  params: unknown;
+}): Effect.Effect<void, unknown> {
+  return Effect.gen(function* () {
+    const settingsPlugin = globalLogic.plugins.settings;
+    const { tooltipChanges, defaultColor } = yield* Effect.try({
+      try: () => {
+        requirePageAccount();
+        return getPageSettingsChanges({
+          current: settingsPlugin.getSettingsOf(globalLogic.state.user?.id),
+          pageUrl,
+          requested: requireObject(params, "settings"),
+        });
+      },
+      catch: (error) => error,
+    });
+    if (Object.keys(tooltipChanges).length > 0) {
+      yield* cacheRead(() =>
+        settingsPlugin.updateSettingConfig("highlightTooltip", tooltipChanges),
+      );
+    }
+    if (defaultColor === undefined) return;
+    yield* cacheRead(async () => {
+      // It can change while the tooltip change is saved.
+      requirePageAccount();
+      await settingsPlugin.updateHighlightDefaultColorLocal(defaultColor);
+    });
+  });
+}
+
+function getPageSettingsChanges({
+  current,
+  pageUrl,
+  requested,
+}: {
+  current: UserSettings | undefined;
+  pageUrl: string;
+  requested: Record<string, unknown>;
+}): {
+  tooltipChanges: { enabled?: boolean; blocklist?: string[] };
+  defaultColor?: number;
+} {
+  if (!current) {
+    reject("settings are not loaded");
+  }
+  const currentTooltip = current.inpageUi.find(
+    (item) => item.id === "highlightTooltip",
+  );
+  const requestedTooltip = Array.isArray(requested.inpageUi)
+    ? (requested.inpageUi as unknown[]).find(
+        (item): item is Record<string, unknown> =>
+          isPlainObject(item) && item.id === "highlightTooltip",
+      )
+    : undefined;
+  const requestedConfig = isPlainObject(requestedTooltip?.config)
+    ? requestedTooltip.config
+    : undefined;
+  const tooltipChanges: { enabled?: boolean; blocklist?: string[] } = {};
+  if (
+    typeof requestedConfig?.enabled === "boolean" &&
+    requestedConfig.enabled !== (currentTooltip?.config?.enabled ?? true)
+  ) {
+    tooltipChanges.enabled = requestedConfig.enabled;
+  }
+  if (requestedConfig?.blocklist != null) {
+    const requestedList = requireStringList(
+      requestedConfig.blocklist,
+      "blocklist",
+    );
+    const currentList = currentTooltip?.config?.blocklist ?? [];
+    const nextList = [
+      ...currentList.filter(
+        (entry) =>
+          requestedList.includes(entry) || !isSameSiteUrl(entry, pageUrl),
+      ),
+      ...requestedList.filter(
+        (entry) =>
+          !currentList.includes(entry) && isSameSiteUrl(entry, pageUrl),
+      ),
+    ];
+    if (
+      nextList.length !== currentList.length ||
+      nextList.some((entry, index) => entry !== currentList[index])
+    ) {
+      tooltipChanges.blocklist = nextList;
+    }
+  }
+
+  const requestedColors = isPlainObject(requested.highlightColors)
+    ? requested.highlightColors
+    : undefined;
+  const defaultColor = isPlainObject(requestedColors?.localConfig)
+    ? requestedColors.localConfig.defaultColor
+    : undefined;
+  const isNewColor =
+    typeof defaultColor === "number" &&
+    defaultColor !== current.highlightColors.localConfig?.defaultColor &&
+    Object.prototype.hasOwnProperty.call(
+      current.highlightColors.config.colors,
+      defaultColor,
+    );
+  return isNewColor ? { tooltipChanges, defaultColor } : { tooltipChanges };
+}

@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "source": "https://react.dev/learn",
+    "provider": "react.dev",
+    "capturedAt": "2026-12-27T17:39:11.510Z",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://react.dev/learn",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "text/html; charset=utf-8"
+    },
+    "gzipBodyFile": "react.dev-8234962172f4a6ef735d.html.gz"
+  }
+}

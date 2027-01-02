@@ -1,0 +1,450 @@
+import { Effect } from "effect";
+import {
+  MEMEX_CLIENT_HEADERS,
+  evaluateMemexCompatibility,
+} from "@app/common/features/self-hosting/utils/contracts";
+import { existsSync } from "node:fs";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import path from "node:path";
+import {
+  compatibilityMessage,
+  createCompatibilityEnvelope,
+  missingClientMetadataResponse,
+  readClientDescriptor,
+} from "./client-compatibility";
+import {
+  MEMEX_DISCOVERY_PATH,
+  loadSelfHostedServerConfig,
+  type SelfHostedServerConfig,
+} from "./config";
+import { corsHeaders, readHeader, runUntilDisconnect, writeJson } from "./http";
+import { startInstanceSchedules } from "./instance-schedules";
+import { createPublicGatewayRuntime } from "./public-gateway-runtime";
+import { createSelfHostedServerDependencies } from "../../core/live/create-self-hosted-server-dependencies";
+import { attempt } from "../../core/utils/attempt";
+import {
+  RequestCancelledError,
+  runBoundaryEffect,
+} from "../../core/utils/boundary-effect";
+import { installNodeOutboundTransport } from "../../core/live/install-node-outbound-transport";
+
+const VIEWER_PROXY_PATH = "/api/proxy";
+const PAIRING_PATHS = new Set([
+  "/api/auth/extension-pairing/code",
+  "/api/auth/extension-pairing/exchange",
+]);
+
+function createLazyLoader<T>(load: () => Promise<T>): () => Promise<T> {
+  let promise: Promise<T> | null = null;
+  return () => {
+    if (!promise) {
+      promise = load().catch((error) => {
+        promise = null;
+        throw error;
+      });
+    }
+    return promise;
+  };
+}
+
+function parseOriginFormTarget(
+  target: string,
+  publicOrigin: string,
+): URL | null {
+  if (!/^\/(?![/\\])/.test(target)) {
+    return null;
+  }
+
+  try {
+    const url = new URL(target, publicOrigin);
+    return url.origin === new URL(publicOrigin).origin ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createSelfHostedServer(config: SelfHostedServerConfig) {
+  const dependencies = createSelfHostedServerDependencies(config);
+  const { logger } = dependencies;
+  const publicGatewayRuntime = createPublicGatewayRuntime(config);
+
+  const getFunctionRuntime = createLazyLoader(async () => {
+    const [{ createSelfHostedFunctionRuntime }, functionNames] =
+      await Promise.all([
+        import("./function-runtime"),
+        dependencies.loadFunctionNames(),
+      ]);
+    return createSelfHostedFunctionRuntime({ config, logger, functionNames });
+  });
+  const getPairingRuntime = createLazyLoader(async () => {
+    const { createExtensionPairingRuntime } = await import("./pairing-runtime");
+    return createExtensionPairingRuntime(config);
+  });
+  const getStaticWebRuntime = createLazyLoader(async () => {
+    const { createSelfHostedStaticWebRuntime } = await import("./static-web");
+    return createSelfHostedStaticWebRuntime(config);
+  });
+  const getUpdatePreferencesStorage = createLazyLoader(
+    dependencies.loadUpdatePreferencesStorage,
+  );
+  const getReleaseRuntime = createLazyLoader(async () => {
+    const [{ createReleaseRuntime }, updatePreferencesStorage] =
+      await Promise.all([
+        import("./release-runtime"),
+        getUpdatePreferencesStorage(),
+      ]);
+    return createReleaseRuntime({
+      config,
+      updatePreferencesStorage,
+    });
+  });
+  const getDiagnosticsRuntime = createLazyLoader(async () => {
+    const [{ createDiagnosticsRuntime }, releaseRuntime] = await Promise.all([
+      import("./diagnostics-runtime"),
+      getReleaseRuntime(),
+    ]);
+    return createDiagnosticsRuntime({
+      config,
+      releaseRuntime,
+      logger,
+    });
+  });
+  const getPerformanceRuntime = createLazyLoader(async () => {
+    const [{ createPerformanceRuntime }, storage] = await Promise.all([
+      import("./performance-runtime"),
+      dependencies.loadPerformanceSettingsStorage(),
+    ]);
+    return createPerformanceRuntime({ config, storage });
+  });
+  const getBackupRuntime = createLazyLoader(() =>
+    runBoundaryEffect(
+      Effect.all(
+        [
+          attempt(() => import("./backup-runtime")),
+          attempt(() => getInstanceSettingsDependencies()),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.map(([{ createBackupRuntime }, { storage }]) =>
+          createBackupRuntime(config, storage),
+        ),
+      ),
+    ),
+  );
+  const getInstanceSettingsDependencies = createLazyLoader(async () => {
+    const [
+      storage,
+      { createInstanceRestartService },
+      { createInstanceAuthAdminService },
+      { createProviderVerification },
+    ] = await Promise.all([
+      dependencies.loadInstanceSetupStorage(),
+      import("./instance-restart-service"),
+      import("./instance-auth-service"),
+      import("./provider-verification"),
+    ]);
+    const authAdmin = createInstanceAuthAdminService(
+      config,
+      process.env.MEMEX_AUTH_KEY?.trim() ?? "",
+    );
+    return {
+      storage,
+      restartService: createInstanceRestartService({
+        stateRoot: config.stateRoot,
+      }),
+      authAdmin,
+      providerVerification: createProviderVerification(authAdmin),
+    };
+  });
+  const getAdminRuntime = createLazyLoader(async () => {
+    const [
+      { createAdminRuntime },
+      memexServices,
+      releaseRuntime,
+      diagnosticsRuntime,
+      performanceRuntime,
+      backupRuntime,
+      settingsDependencies,
+    ] = await Promise.all([
+      import("./admin-runtime"),
+      dependencies.loadMemexServices(),
+      getReleaseRuntime(),
+      getDiagnosticsRuntime(),
+      getPerformanceRuntime(),
+      getBackupRuntime(),
+      getInstanceSettingsDependencies(),
+    ]);
+    return createAdminRuntime({
+      config,
+      releaseRuntime,
+      diagnosticsRuntime,
+      performanceRuntime,
+      backupRuntime,
+      settingsDependencies,
+      memexServices,
+    });
+  });
+  const getSetupRuntime = createLazyLoader(async () => {
+    const [{ createSetupRuntime }, settingsDependencies] = await Promise.all([
+      import("./setup-runtime"),
+      getInstanceSettingsDependencies(),
+    ]);
+    return createSetupRuntime({ config, ...settingsDependencies });
+  });
+  const getViewerProxyRuntime = createLazyLoader(async () => {
+    const { createViewerProxyRuntime } = await import("./viewer-proxy-runtime");
+    return createViewerProxyRuntime(config);
+  });
+
+  const handleRequest = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> => {
+    const parsedUrl = parseOriginFormTarget(
+      request.url ?? "/",
+      config.discovery.publicOrigin,
+    );
+    if (!parsedUrl) {
+      writeJson(response, 400, {
+        error: "invalid_request_target",
+        message: "The request target is not supported.",
+      });
+      return;
+    }
+    let url = parsedUrl;
+
+    if (
+      url.pathname === VIEWER_PROXY_PATH &&
+      (await (await getViewerProxyRuntime()).handle({ request, response, url }))
+    ) {
+      return;
+    }
+
+    if (
+      await publicGatewayRuntime.handleProxyRequest({
+        request,
+        response,
+        url,
+      })
+    ) {
+      return;
+    }
+
+    url = publicGatewayRuntime.normalizeLocalRequest(request, url) ?? url;
+
+    if (url.pathname.startsWith("/api/v1/functions/")) {
+      if (request.method !== "OPTIONS") {
+        const clientType = readHeader(request, MEMEX_CLIENT_HEADERS.type);
+        const client = readClientDescriptor(request);
+        if (clientType && !client) {
+          writeJson(response, 426, missingClientMetadataResponse(config));
+          return;
+        }
+        if (client) {
+          const result = evaluateMemexCompatibility({
+            discovery: config.discovery,
+            client,
+          });
+          if (result.blocked) {
+            writeJson(
+              response,
+              426,
+              createCompatibilityEnvelope({ result, config }),
+            );
+            return;
+          }
+        }
+      }
+
+      if (
+        await publicGatewayRuntime.proxyFunctionRequest({
+          request,
+          response,
+          url,
+        })
+      ) {
+        return;
+      }
+
+      const functionRuntime = await getFunctionRuntime();
+      await functionRuntime.dispatch({ request, response, url });
+      return;
+    }
+
+    if (request.method === "OPTIONS") {
+      response.writeHead(204, corsHeaders());
+      response.end();
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === MEMEX_DISCOVERY_PATH) {
+      writeJson(response, 200, config.discovery);
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/healthz") {
+      writeJson(response, 200, {
+        ok: true,
+        service: "memex-self-hosted-server",
+      });
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/readyz") {
+      const diagnosticsRuntime = await getDiagnosticsRuntime();
+      const readiness = await runUntilDisconnect(
+        response,
+        diagnosticsRuntime.publicReadiness(),
+      );
+      writeJson(response, readiness.ready ? 200 : 503, readiness);
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/version") {
+      writeJson(response, 200, {
+        serverVersion: config.discovery.serverVersion,
+        protocolVersion: config.discovery.protocolVersion,
+        schemaVersion: config.schemaVersion,
+        minExtensionVersion: config.discovery.minExtensionVersion,
+        maxExtensionVersion: config.discovery.maxExtensionVersion,
+        recommendedExtensionVersion:
+          config.discovery.recommendedExtensionVersion,
+        releaseChannel: config.releaseChannel,
+        compatibilityRecordId: config.compatibilityRecordId,
+      });
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/compatibility") {
+      const client = readClientDescriptor(request);
+      if (!client) {
+        writeJson(response, 400, missingClientMetadataResponse(config));
+        return;
+      }
+
+      const result = evaluateMemexCompatibility({
+        discovery: config.discovery,
+        client,
+      });
+      writeJson(response, result.blocked ? 426 : 200, {
+        ...result,
+        message: compatibilityMessage(result),
+        compatibilityRecordId: config.compatibilityRecordId,
+        ...(config.updateHelpUrl ? { helpUrl: config.updateHelpUrl } : {}),
+      });
+      return;
+    }
+
+    if (
+      PAIRING_PATHS.has(url.pathname) &&
+      (await (await getPairingRuntime()).handle({ request, response, url }))
+    ) {
+      return;
+    }
+
+    if (
+      url.pathname.startsWith("/api/admin/") &&
+      (await (await getAdminRuntime()).handle({ request, response, url }))
+    ) {
+      return;
+    }
+
+    if (
+      url.pathname.startsWith("/api/setup/") &&
+      (await (await getSetupRuntime()).handle({ request, response, url }))
+    ) {
+      return;
+    }
+
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      (await (await getStaticWebRuntime()).serve({ request, response, url }))
+    ) {
+      return;
+    }
+
+    writeJson(response, 404, {
+      error: "not_found",
+      message: "Route not found",
+    });
+  };
+
+  const server = createServer((request, response) => {
+    void handleRequest(request, response).catch((error: unknown) => {
+      if (error instanceof RequestCancelledError) return;
+      logger.error("Unhandled self-hosted server request error", {
+        error,
+      });
+      if (!response.headersSent) {
+        writeJson(response, 500, {
+          error: "internal_server_error",
+          message: "The server could not process this request.",
+        });
+      } else {
+        response.destroy(error as Error);
+      }
+    });
+  });
+  server.on("upgrade", (request, socket, head) => {
+    // Node drops its own socket error handler for upgrades, so a client
+    // reset with no listener here would end the process.
+    socket.on("error", () => socket.destroy());
+    try {
+      if (!publicGatewayRuntime.handleUpgrade(request, socket, head)) {
+        socket.destroy();
+      }
+    } catch (error) {
+      logger.error("Self-hosted upgrade request failed", { error });
+      socket.destroy();
+    }
+  });
+  const checkForUpdate = Effect.gen(function* () {
+    const storage = yield* attempt(getUpdatePreferencesStorage);
+    if (!(yield* storage.hasPreferences())) return;
+    const releaseRuntime = yield* attempt(getReleaseRuntime);
+    yield* releaseRuntime.runAutomaticUpdateCheck();
+  });
+  // The backup code loads only on an instance that has backups set up.
+  const backupSettingsPath = path.join(
+    config.stateRoot,
+    "backup-settings.json",
+  );
+  const schedules = startInstanceSchedules({
+    logger,
+    checkForUpdate,
+    runDueBackup: Effect.gen(function* () {
+      if (!existsSync(backupSettingsPath)) return;
+      const backupRuntime = yield* attempt(getBackupRuntime);
+      backupRuntime.runDue();
+    }),
+  });
+  server.once("close", schedules.stop);
+  return server;
+}
+
+export function startSelfHostedServer(
+  config: SelfHostedServerConfig = loadSelfHostedServerConfig(),
+  // A listening socket fd that core's supervisor holds across restarts.
+  options: { listenFd?: number } = {},
+) {
+  installNodeOutboundTransport();
+  const server = createSelfHostedServer(config);
+  if (options.listenFd !== undefined) {
+    server.listen({ fd: options.listenFd }, () => {
+      process.stdout.write(
+        `Memex self-hosted server listening on fd ${options.listenFd} (port ${config.port})\n`,
+      );
+    });
+    return server;
+  }
+  server.listen(config.port, config.host, () => {
+    process.stdout.write(
+      `Memex self-hosted server listening on http://${config.host}:${config.port}\n`,
+    );
+  });
+  return server;
+}

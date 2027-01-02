@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "source": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/418",
+    "provider": "developer.mozilla.org",
+    "capturedAt": "2026-12-27T17:37:46.355Z",
+    "license": "https://creativecommons.org/licenses/by-sa/2.5/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/418",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 301,
+    "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "location": "/en-US/docs/Web/HTTP/Reference/Status/418"
+    },
+    "gzipBodyFile": "developer.mozilla.org-46f71d67a4215291bbf6.html.gz"
+  }
+}

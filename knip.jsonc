@@ -1,0 +1,251 @@
+// `pnpm run check:knip` fails for each finding that `scripts/baselines/knip.json`
+// does not list, and for each listed finding that is gone.
+// `pnpm run check:knip --prune-suppressions` removes the gone findings. Only a
+// person adds findings to the baseline, with `--suppress-all`.
+//
+// An entry below is a file that a tool loads by its path, not by an import that
+// Knip can see. Add an entry only with the caller that loads the file.
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // System tools on PATH, not npm packages. The "Agent review" workflow
+  // installs the Codex CLI on the CI machine.
+  "ignoreBinaries": [
+    "adb",
+    "cloudflared",
+    "codex",
+    "memory_pressure",
+    "nvm",
+    "openssl",
+    "psql",
+    "stripe",
+  ],
+  "workspaces": {
+    ".": {
+      // `scripts/checks/check-ui.mjs` gives the second configuration to oxlint.
+      "oxlint": [
+        ".oxlintrc.json",
+        ".oxlintrc.project.json",
+        "scripts/checks/ui.oxlintrc.json",
+      ],
+      "entry": [
+        "e2e*.config.ts",
+        "testing/e2e/*.config.ts",
+        "testing/e2e/scenarios/**/*.e2e.ts",
+        "testing/e2e/benchmarks/*.e2e.ts",
+        "testing/e2e/live/*.e2e.ts",
+        "testing/e2e/mobile/**/*.e2e.ts",
+        "testing/e2e/self-hosted/*.e2e.ts",
+        // `self-hosted-test.yml` and the action `ci-plan` start these by path.
+        "scripts/ci/self-hosted-test/{package,plan,railway}.mjs",
+        // Package scripts run these through `dev-slot.ts`, `run-shared-check.mjs`,
+        // `sh -c` or `tsx --tsconfig`, which Knip does not parse.
+        "scripts/build-tools/audit-website-seo.ts",
+        "scripts/build-tools/build-self-hosting-bundle.mjs",
+        "scripts/build-tools/build-website-seo.ts",
+        "testing/e2e/extension/memory-benchmark.ts",
+        "testing/e2e/extension/run.ts",
+        "testing/e2e/live/run.ts",
+        // `server.ts` sends it to the test browser.
+        "testing/e2e/extension/youtube-stand-in/page.js",
+        "testing/e2e/scripts/run-full.mjs",
+        // The error of a missing recording gives this command.
+        "testing/e2e/scripts/record-page.mjs",
+        // `validate:release-version` in `package.json` and
+        // `package-{claude,obsidian}-plugin-download.sh` import this in a
+        // `node --eval` string.
+        "scripts/build-tools/release-version.mjs",
+        "scripts/build-tools/finalize-hosted-app-web.ts",
+        "scripts/build-tools/finalize-self-hosted-web.mjs",
+        "scripts/build-tools/run-pnpm-scripts-parallel.mjs",
+        "scripts/dev/watch-prepare-functions.mjs",
+        // `scripts/build-tools/build-edge-functions.mjs` runs this file.
+        "scripts/edge-functions/check-functions-load.mjs",
+        // `check-coss.ts` and `check-vendor.ts` tell the person to run these.
+        "scripts/install-coss.ts",
+        "scripts/install-vendor.ts",
+        // `.agents/core/development/optional-feature.md` gives its commands.
+        "scripts/optional-feature.ts",
+        // The optional project memory setup runs this launcher by path.
+        "scripts/project-context.ts",
+        // `scripts/weighted-sequencer.test.ts` runs this file.
+        "scripts/ci/record-test-weights.mjs",
+        // `scripts/instructions.test.ts` copies this file and runs it.
+        "scripts/instructions.mjs",
+        // `scripts/passed-draft.test.ts` runs this template-owned file by path.
+        "scripts/passed-draft.ts",
+        // Other scripts start these by path.
+        "scripts/checks/lint-changed.ts",
+        "scripts/checks/tsc-watch-reporter.mjs",
+        "scripts/dev/lint-on-save.mjs",
+        "scripts/dev/local-functions-env.mjs",
+        "scripts/dev/memex-preview.mjs",
+        "scripts/dev/run-local-dev-processes.mjs",
+        "scripts/e2e-run.ts",
+        // `testing/e2e/pglite/project.ts` and `testing/performance/server.mjs`
+        // start it by path.
+        "testing/e2e/pglite/start-app.ts",
+        "testing/e2e/extension/prepare.ts",
+        "testing/e2e/mobile/scripts/{build-app,run-parallel}.mjs",
+        // `run-parallel.mjs` gives this file to `mobile.config.ts` in
+        // E2E_MOBILE_PROVIDER.
+        "testing/e2e/mobile/local-device-provider.ts",
+        // `release-mobile-native.yml` gives this file to `mobile.config.ts` in
+        // E2E_MOBILE_PROVIDER.
+        "testing/e2e/mobile/ci-device-provider.ts",
+        // `testing/performance/project.mjs` loads the registration, which
+        // runs the bundle script.
+        "testing/performance.project.mjs",
+        "testing/search-evals/speed/dashboard-render/bundle.mjs",
+      ],
+    },
+    "client": {
+      // The Vite configs need BUILD_TARGET and a running backend to load, so
+      // the build inputs of `TARGET_ENTRYPOINTS` and each `input` are below.
+      "vite": false,
+      "entry": [
+        "vite.config.ts",
+        "touchpoints/*/vite.config.ts",
+        "touchpoints/extension/{content-script,content-script-ui,content-script-dev,twitter-main-world,background,offscreen-latex}.ts",
+        "touchpoints/extension/{content-script,content-script-ui,content-script-ui-dev,prompt}.tsx",
+        // `content-script.tsx` imports the built files by their address.
+        "touchpoints/extension/content-script-toolbar.ts",
+        "touchpoints/extension/content-script-pdf-prompt.tsx",
+        "touchpoints/extension/content-script-site-shell.tsx",
+        "touchpoints/web/{app-main,mobile-saved-page-main,mobile-sidebar-main}.tsx",
+        "touchpoints/web/website/{main,marketing-main,comparison-main,landing-page-main}.tsx",
+        "touchpoints/in-page-runtimes/sidebar-runtime/{core,drawer}.tsx",
+        "touchpoints/in-page-runtimes/viewer-content-runtime/index.ts",
+        "touchpoints/in-page-runtimes/mobile-save-url-runtime/index.ts",
+        "touchpoints/obsidian/main.tsx",
+        // `touchpoints/extension/scripts/{build,watch}-extension.mjs` loads this by path via `runnerImport`.
+        "build-config/extension/orchestrator.ts",
+        // Replacements in `build-config/aliases.ts`.
+        "build-config/disabled-sentry.ts",
+        "src/features/core/live/latex-renderer/extension-offscreen.ts",
+        // The post-build steps copy these files or join them into one file.
+        "public/runtime-config.js",
+        "touchpoints/web/{app-shell-service-worker,mobile-dashboard-offline-service-worker}.js",
+        "touchpoints/web/{mobile-offline-cache-storage,mobile-offline-asset-service,mobile-offline-background,mobile-dashboard-offline-runtime}.js",
+        "touchpoints/in-page-runtimes/sidebar-runtime/chunk-registry-prelude.ts",
+        "touchpoints/obsidian/styles.css",
+        "touchpoints/web/edge/cloudflare-pages-worker.js",
+        // Dev runners, `bin/memex` and `install.sh` start these by path.
+        "build-config/dev/run-throttled-vite-build-watch.mjs",
+        "touchpoints/extension/scripts/{build,watch}-extension.mjs",
+        "touchpoints/extension/scripts/{sync,watch}-extension-static.mjs",
+        "touchpoints/self-hosting/ops/{redact-logs,runner}.mjs",
+        "touchpoints/self-hosting/setup/configure.mjs",
+        // Installed from the template registries, as in the template's Knip
+        // configuration. `pnpm run check:coss` and `check:vendor` keep them
+        // equal to the registry source.
+        "src/features/core/ui/coss/**/*.{ts,tsx}",
+        "src/features/core/ui/vendor/**/*.{ts,tsx}",
+        "src/features/core/ui/registry/**/*.{ts,tsx}",
+        // `ui-test-id-babel-plugin.mjs` injects an import of this file.
+        "src/features/core/ui/ui-test-id.ts",
+      ],
+      // Obsidian gives this module at run time. `src/types/obsidian.d.ts`
+      // declares it.
+      "ignoreDependencies": ["obsidian"],
+    },
+    "common": {},
+    "server": {
+      // Private operator scripts, which are not in this repository, run in this
+      // package and import it.
+      "ignoreDependencies": ["google-auth-library"],
+      "entry": [
+        "functions/*/index.ts",
+        "launcher/core.mjs",
+        // `railway.ts` of the self-hosting stack loads this with
+        // `createRequire`, and `ops/runner.mjs` loads the next one from the
+        // installed release.
+        "launcher/instance-credentials.mjs",
+        "launcher/performance.mjs",
+        "services/railway/functions/server.mjs",
+        "services/cloudflare/*/index.ts",
+        // `build-self-hosted-runtime.mjs` bundles these entry points.
+        "src/features/core/errors/process-error-handler.ts",
+        "src/features/self-hosting/runtime/core-idle-waker.ts",
+        "src/features/background-workers/workers/pdf-document-renderer.ts",
+        "scripts/database/migrate.mjs",
+        // `database-copy/run.sh` and `launcher/prepare.mjs` run these.
+        "scripts/database/cutover/index.mjs",
+        "scripts/dev/seed-landing-demo-search.ts",
+        // Private operator scripts, which are not in this repository, import
+        // these two.
+        "scripts/utils/{database-url,require-social-content-provider}.ts",
+        // The build generates the function entries from
+        // `src/features/*/function-routes.json`, which Knip does not read.
+        // Add a module here when such a route is its only user.
+        "src/features/core/live/workflows.ts",
+        "src/features/agent-actions/handlers/discover-actions.ts",
+        "src/features/ai-billing/handlers/ai-provider-gateway.ts",
+        "src/features/ai-chat/handlers/{chat,fetch-openrouter-models,manage-openrouter-key}.ts",
+        "src/features/ai-model-catalog/handlers/refresh-openrouter-models.ts",
+        "src/features/content-processing/handlers/resume-content-processing.ts",
+        "src/features/emoji-data/handlers/proxy.ts",
+        "src/features/facebook/handlers/enrich-facebook-content.ts",
+        "src/features/page-interactions/handlers/{fetch-pdf-proxy,get-pdf-viewer-source}.ts",
+        "src/features/railway-monitoring/handlers/railway-deployment-webhook.ts",
+        "src/features/twitter-bot/handlers/{claim-twitter-bot-account,resolve-twitter-bot-dashboard-viewer,twitter-bot-webhook}.ts",
+        "src/features/x-sync/handlers/index.ts",
+        "src/features/youtube/handlers/enrich-youtube-content.ts",
+      ],
+    },
+    "client/touchpoints/mobile": {
+      // `@expo/fingerprint` loads this file by its name.
+      "entry": ["fingerprint.config.js"],
+    },
+    "client/touchpoints/sdk": {},
+    "server/services/railway/provider-runtime": {
+      // The runtime starts these CLIs by command name, or finds the package
+      // with `createRequire`.
+      "ignoreDependencies": [
+        "@anthropic-ai/claude-code",
+        "@moonshot-ai/kimi-code",
+        "@openai/codex",
+        "@qwen-code/qwen-code",
+        "@xai-official/grok",
+      ],
+    },
+    // The next three folders have their own package.json and lockfile, outside
+    // the pnpm workspace. Their services install them on deploy.
+    "server/services/railway/auth": {
+      "entry": ["server.mjs"],
+    },
+    "server/services/railway/storage-gateway": {
+      "entry": ["server.mjs"],
+    },
+    "client/touchpoints/self-hosting/railway": {
+      // `deploy.sh` runs both files.
+      "entry": ["preflight.mjs", "railway.ts"],
+      // The package is not installed in the repository, so Knip does not
+      // link the `railway/iac` import to it.
+      "ignoreDependencies": ["railway"],
+    },
+  },
+  "ignoreIssues": {
+    // The template owns these files. Its own tests, scripts and app shell use
+    // the exports, and Memex does not have those callers.
+    "client/src/features/core/logic/keep-unchanged.ts": ["exports"],
+    "client/src/features/core/ui/global-logic-provider.tsx": ["exports"],
+    "scripts/agent-review-fixtures.ts": ["exports"],
+    "scripts/agent-review-local-fixture.ts": ["exports"],
+    "scripts/agent-review-local-models.ts": ["types"],
+    "scripts/dev-slot-watch.ts": ["exports"],
+    "scripts/incremental-test-store.ts": ["exports"],
+    "scripts/incremental-tests.ts": ["exports", "types"],
+    "scripts/pr-ship-fixture.ts": ["exports"],
+    "scripts/ui-screens-store.ts": ["exports"],
+    // The test gives import and require calls to the plugin as strings.
+    "client/build-config/in-page-runtimes/mobile-chunk-loader-plugin.test.ts": [
+      "unresolved",
+      "unlisted",
+    ],
+    // It loads the S3 client from the installed storage gateway package.
+    "client/touchpoints/self-hosting/ops/backup-location.mjs": ["unlisted"],
+  },
+  // `extension-static.mjs` writes the token module, and Git ignores it.
+  // `build-app.mjs` runs the Gradle wrapper of the generated Android project.
+  "ignoreUnresolved": ["./generated-static-sync-token", "./gradlew"],
+}

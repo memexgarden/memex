@@ -1,0 +1,23 @@
+#cloud-config
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - coreutils
+
+write_files:
+  - path: /usr/local/sbin/install-memex-self-hosted
+    permissions: "0750"
+    content: |
+      #!/bin/sh
+      set -eu
+      export MEMEX_HIDE_SETUP_LINK=true
+      installer=$(mktemp)
+      trap 'rm -f "$installer"' EXIT
+      curl -q -fsSL --proto '=https' https://memex.garden/install.sh -o "$installer"
+      sh "$installer" --no-browser
+
+runcmd:
+  - [sh, -lc, /usr/local/sbin/install-memex-self-hosted]
+
+final_message: "To set up Memex, SSH into this server and run sudo /opt/memex/current/bin/memex setup. Keep the administrator link private."

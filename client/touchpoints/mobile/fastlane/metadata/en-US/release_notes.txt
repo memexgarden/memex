@@ -1,0 +1,7 @@
+Select text to highlight it right away. You can show the system menu alongside the highlighter.
+
+Photos that you share with Memex stay in the order you selected. When you switch accounts, Memex stops reading photos shared with the previous account.
+
+If you retry a connection or switch back to Memex Cloud, the app now keeps track of the request even after the recovery screen closes.
+
+With a hardware keyboard, shortcuts that you saved with Space, Enter, an arrow key or an F key now work.

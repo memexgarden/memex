@@ -1,0 +1,85 @@
+{
+  "provenance": {
+    "source": "Live public YouTube oEmbed and watch page responses captured without cookies or tokens, with watch page HTML trimmed to the ytInitialPlayerResponse playabilityStatus object and tracking parameters removed.",
+    "provider": "youtube",
+    "capturedAt": "2027-01-01T06:55:00Z",
+    "redactions": [
+      "watch.body.trimmed-to-playabilityStatus",
+      "watch.body.removed-trackingParams"
+    ]
+  },
+  "videos": {
+    "8ktONdU_wXU": {
+      "oembed": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": "{\"title\":\"Brad Makes Mustard | It\\u0027s Alive | Bon App\\u00e9tit\",\"author_name\":\"Bon App\\u00e9tit\",\"author_url\":\"https://www.youtube.com/@bonappetit\",\"type\":\"video\",\"height\":113,\"width\":200,\"version\":\"1.0\",\"provider_name\":\"YouTube\",\"provider_url\":\"https://www.youtube.com/\",\"thumbnail_height\":360,\"thumbnail_width\":480,\"thumbnail_url\":\"https://i.ytimg.com/vi/8ktONdU_wXU/hqdefault.jpg\"}"
+      },
+      "watch": {
+        "status": 200,
+        "contentType": "text/html; charset=utf-8",
+        "body": "<!DOCTYPE html><html><head><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"OK\",\"playableInEmbed\":true,\"miniplayer\":{\"miniplayerRenderer\":{\"playbackMode\":\"PLAYBACK_MODE_ALLOW\"}}}};</script></head><body></body></html>"
+      }
+    },
+    "AB3gnLPHiYg": {
+      "oembed": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": "{\"title\":\"The Quick Rope Finish by Two Knotty Boys.avi\",\"author_name\":\"mralternative88\",\"author_url\":\"https://www.youtube.com/@mralternative88\",\"type\":\"video\",\"height\":150,\"width\":200,\"version\":\"1.0\",\"provider_name\":\"YouTube\",\"provider_url\":\"https://www.youtube.com/\",\"thumbnail_height\":360,\"thumbnail_width\":480,\"thumbnail_url\":\"https://i.ytimg.com/vi/AB3gnLPHiYg/hqdefault.jpg\"}"
+      },
+      "watch": {
+        "status": 200,
+        "contentType": "text/html; charset=utf-8",
+        "body": "<!DOCTYPE html><html><head><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\",\"reason\":\"Sign in to confirm your age\",\"errorScreen\":{\"playerInterstitialRenderer\":{\"content\":{\"interstitialViewModel\":{\"title\":{\"content\":\"Sign in to confirm your age\"},\"description\":{\"content\":\"This video may be inappropriate for some users.\"}}},\"stateEntityStoreKey\":\"\"}},\"desktopLegacyAgeGateReason\":1}};</script></head><body></body></html>"
+      }
+    },
+    "bFGhMBUORx8": {
+      "oembed": {
+        "status": 404,
+        "contentType": "application/json; charset=UTF-8",
+        "body": "Not Found"
+      },
+      "watch": {
+        "status": 200,
+        "contentType": "text/html; charset=utf-8",
+        "body": "<!DOCTYPE html><html><head><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"ERROR\",\"reason\":\"Video unavailable\",\"errorScreen\":{\"playerInterstitialRenderer\":{\"content\":{\"interstitialViewModel\":{\"title\":{\"content\":\"Video unavailable\"},\"description\":{\"content\":\"This video is no longer available because the YouTube account associated with this video has been terminated.\"}}},\"stateEntityStoreKey\":\"\"}}}};</script></head><body></body></html>"
+      }
+    },
+    "RhacIVS9-QY": {
+      "oembed": {
+        "status": 404,
+        "contentType": "application/json; charset=UTF-8",
+        "body": "Not Found"
+      },
+      "watch": {
+        "status": 200,
+        "contentType": "text/html; charset=utf-8",
+        "body": "<!DOCTYPE html><html><head><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"ERROR\",\"reason\":\"This video is unavailable\",\"errorScreen\":{\"playerInterstitialRenderer\":{\"content\":{\"interstitialViewModel\":{\"title\":{\"content\":\"Video unavailable\"},\"description\":{\"content\":\"This video is unavailable\"}}},\"stateEntityStoreKey\":\"\"}}}};</script></head><body></body></html>"
+      }
+    },
+    "6PG6WEF716o": {
+      "oembed": {
+        "status": 403,
+        "contentType": "application/json; charset=UTF-8",
+        "body": "Forbidden"
+      },
+      "watch": {
+        "status": 200,
+        "contentType": "text/html; charset=utf-8",
+        "body": "<!DOCTYPE html><html><head><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\",\"reason\":\"Private video\",\"messages\":[\"This is a private video. Please sign in to verify that you may see it.\"],\"errorScreen\":{\"playerInterstitialRenderer\":{\"content\":{\"interstitialViewModel\":{\"title\":{\"content\":\"Private video\"},\"description\":{\"content\":\"If the owner of this video has granted you access, please sign in.\"}}}}}}};</script></head><body></body></html>"
+      }
+    },
+    "C2BCjDeKJ8Y": {
+      "oembed": {
+        "status": 404,
+        "contentType": "application/json; charset=UTF-8",
+        "body": "Not Found"
+      },
+      "watch": {
+        "status": 200,
+        "contentType": "text/html; charset=utf-8",
+        "body": "<!DOCTYPE html><html><head><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"ERROR\",\"reason\":\"This video has been removed for violating YouTube's Community Guidelines\",\"errorScreen\":{\"playerInterstitialRenderer\":{\"content\":{\"interstitialViewModel\":{\"title\":{\"content\":\"Video unavailable\"},\"description\":{\"content\":\"This video has been removed for violating YouTube's Community Guidelines\"}}},\"stateEntityStoreKey\":\"\"}}}};</script></head><body></body></html>"
+      }
+    }
+  }
+}

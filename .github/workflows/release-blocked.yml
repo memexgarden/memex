@@ -1,0 +1,76 @@
+name: Release block
+
+# Runs after each failed release and each run of the timer. After a failure, it
+# keeps one open issue that blocks the automatic releases, starts one agent that
+# fixes the failure, and tells the owner. Without a failure it does nothing.
+# See `scripts/deploy/release/release-block-sync.mjs`.
+on:
+  workflow_run:
+    workflows: [Release, Release timer]
+    types: [completed]
+    branches: [main]
+  # The last job of a failed release starts it.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The release run that failed
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Block releases after a failure
+    # The job `blocked` of a release writes the same issue.
+    concurrency:
+      group: release-block
+      queue: max
+    # A pull request can bring a workflow with one of these names.
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      # Its last job started this one, and only a finished run counts.
+      - name: Wait for the end of the release
+        if: ${{ inputs.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          for _ in $(seq 60); do
+            status=$(gh run view "$RUN_ID" --json status --jq .status)
+            if [ "$status" = "completed" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "::warning::The release still runs. The next run of the timer records its failure."
+
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts
+
+      - name: Set up pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Record a failure and start the agent
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Only the step that starts the agent uses this token, through `gh`.
+          GH_TOKEN: ${{ secrets.MEMEX_OPS_DISPATCH_TOKEN }}
+          OPS_REPOSITORY: ${{ vars.OPS_REPOSITORY }}
+          BLACK_BOX_WEBHOOK_URL: ${{ secrets.BLACK_BOX_WEBHOOK_URL }}
+          RELEASE_MAINTAINERS: ${{ vars.TEMPLATE_MAINTAINERS }}
+        run: node scripts/deploy/release/release-block-sync.mjs sync

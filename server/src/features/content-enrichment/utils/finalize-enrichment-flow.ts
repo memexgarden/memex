@@ -1,0 +1,287 @@
+import { PROCESSING_INSUFFICIENT_CREDITS_MESSAGE } from "../../entitlements/types";
+import { Effect } from "effect";
+import type { EnrichContentOutput } from "@app/common/features/cloud-functions/services/types";
+import type { RecoverableEnrichContentOutput } from "../../core/utils/deferred-enrichment";
+import type { FunctionHandlerDeps } from "../../core/handlers/types";
+import { attempt } from "../../core/utils/attempt";
+import { runBoundaryEffect } from "../../core/utils/boundary-effect";
+import type { EnrichableContentType } from "./enrichable-content-types";
+import { needsRequiredMediaEnrichment } from "./required-media-ready";
+import {
+  invokeIndexContentFunction,
+  scheduleAutoTagContentInvocation,
+  scheduleEnrichmentPromise,
+  scheduleIndexContentInvocation,
+} from "./schedule-enrichment-work";
+import {
+  loadContentEntityForEnrichmentOutput,
+  markContentEntityEnrichmentDone,
+  markContentEntityEnrichmentDoneOnInsertBootstrap,
+  waitForContentEntityVisibility,
+} from "./stored-enrichment-entity";
+
+type EnrichmentFlow = {
+  deps: FunctionHandlerDeps;
+  entityId: string;
+  contentType: EnrichableContentType;
+  reason?: string;
+  waitForEnrichment?: boolean;
+  waitForIndexing?: boolean;
+  deferIndexing?: boolean;
+  skipMediaTranscription?: boolean;
+  required: Effect.Effect<EnrichContentOutput, unknown>;
+  /** Waits for paid work that already runs, and reports its failure. Run it one time. */
+  background?: Effect.Effect<EnrichContentOutput>;
+  processingRequestId?: string;
+};
+
+export function finalizeEnrichmentFlow(
+  flow: EnrichmentFlow,
+): Effect.Effect<EnrichContentOutput, unknown> {
+  return Effect.gen(function* () {
+    const result = yield* recordRequiredEnrichment(flow).pipe(
+      Effect.tapError(() => keepBackgroundWork(flow)),
+    );
+    if (result.isVisible) yield* startDownstreamWork(flow);
+    return result.isVisible
+      ? yield* withCurrentStatus(flow, result.output)
+      : result.output;
+  });
+}
+
+/** The background part also ends when a step of the required part failed. */
+function keepBackgroundWork(flow: EnrichmentFlow): Effect.Effect<void> {
+  return Effect.sync(() => {
+    if (flow.background) scheduleBackgroundPart(flow, flow.background);
+  });
+}
+
+function scheduleBackgroundPart(
+  flow: EnrichmentFlow,
+  work: Effect.Effect<unknown, unknown>,
+): void {
+  scheduleEnrichmentPromise({
+    deps: flow.deps,
+    promise: runBoundaryEffect(work),
+    contentType: flow.contentType,
+    phase: "background",
+    payload: {
+      entity_id: flow.entityId,
+      type: flow.contentType,
+      reason: flow.reason,
+      waitForEnrichment: flow.waitForEnrichment,
+      waitForIndexing: flow.waitForIndexing,
+      skipMediaTranscription: flow.skipMediaTranscription,
+      processingRequestId: flow.processingRequestId,
+    },
+  });
+}
+
+function recordRequiredEnrichment(
+  flow: EnrichmentFlow,
+): Effect.Effect<{ output: EnrichContentOutput; isVisible: boolean }, unknown> {
+  const { deps, entityId, contentType, reason } = flow;
+  return Effect.gen(function* () {
+    let output = yield* flow.required;
+    if (flow.waitForEnrichment && !output.entity && output.success) {
+      const entity = yield* loadContentEntityForEnrichmentOutput({
+        deps,
+        entityId,
+      });
+      if (entity) output = { ...output, entity };
+    }
+    output = yield* requireMediaEnrichment(flow, output);
+
+    const isYoutube =
+      contentType === "youtube" || contentType === "youtubeShorts";
+    if (output.success && !isYoutube) {
+      if (!output.updated && reason === "insert") {
+        const marked = yield* markContentEntityEnrichmentDoneOnInsertBootstrap({
+          deps,
+          entityId,
+        });
+        if (!marked) {
+          deps.services.logger.warn(
+            "Skipping synthetic metadata rewrite because the content entity never became visible after insert",
+            { entityId },
+          );
+        }
+      } else {
+        yield* markContentEntityEnrichmentDone({ deps, entityId });
+      }
+    }
+
+    if (
+      reason === "insert" &&
+      !(yield* waitForContentEntityVisibility({ deps, entityId }))
+    ) {
+      deps.services.logger.warn(
+        "Skipping index-content handoff because the content entity never became visible after insert",
+        { entityId },
+      );
+      yield* keepBackgroundWork(flow);
+      return { output, isVisible: false };
+    }
+    if (output.success && !flow.deferIndexing) yield* startAutoTagging(flow);
+    return { output, isVisible: true };
+  });
+}
+
+function hasIndexableText(
+  entity: NonNullable<EnrichContentOutput["entity"]>,
+): boolean {
+  return [
+    "title" in entity && entity.title,
+    "text" in entity && entity.text,
+    "caption" in entity && entity.caption,
+    "description" in entity && entity.description,
+  ].some((value) => typeof value === "string" && value.trim().length > 0);
+}
+
+function requireMediaEnrichment(
+  flow: EnrichmentFlow,
+  output: RecoverableEnrichContentOutput,
+): Effect.Effect<RecoverableEnrichContentOutput, Error> {
+  const { contentType, entityId } = flow;
+  const isYoutubeAlreadyEnrichedNoop =
+    (contentType === "youtube" || contentType === "youtubeShorts") &&
+    output.success &&
+    output.message?.startsWith("No-op: youtube already enriched");
+  const options = { skipTranscripts: flow.skipMediaTranscription };
+  if (
+    !output.entity ||
+    isYoutubeAlreadyEnrichedNoop ||
+    !needsRequiredMediaEnrichment(output.entity, options)
+  ) {
+    return Effect.succeed(output);
+  }
+  if (
+    output.success &&
+    hasIndexableText(output.entity) &&
+    !needsRequiredMediaEnrichment(output.entity, {
+      ...options,
+      allowMissingImageDescriptions: true,
+    })
+  ) {
+    return Effect.succeed({
+      ...output,
+      indexedWithoutImageDescriptions: true,
+      recoverableError: output.recoverableError ?? {
+        stage: "image-analysis",
+        message:
+          output.message === PROCESSING_INSUFFICIENT_CREDITS_MESSAGE
+            ? output.message
+            : `Missing image description for ${contentType} content entity ${entityId}`,
+      },
+    });
+  }
+  return Effect.fail(
+    new Error(
+      output.message ??
+        `Required media enrichment incomplete for ${contentType} content entity ${entityId}`,
+    ),
+  );
+}
+
+/** Tags against the stored content, and only when its media is complete. */
+function startAutoTagging(flow: EnrichmentFlow): Effect.Effect<void, unknown> {
+  const { deps, entityId, contentType, processingRequestId } = flow;
+  return Effect.gen(function* () {
+    const processingRequest = processingRequestId
+      ? yield* attempt(() =>
+          deps.storage.contentProcessing.loadRequest(processingRequestId),
+        )
+      : null;
+    const persistedEntity = yield* loadContentEntityForEnrichmentOutput({
+      deps,
+      entityId,
+    });
+    if (
+      (!processingRequest ||
+        processingRequest.auto_tagging_status === "pending") &&
+      persistedEntity &&
+      !needsRequiredMediaEnrichment(persistedEntity)
+    ) {
+      scheduleAutoTagContentInvocation({
+        deps,
+        entityId,
+        contentType,
+        processingRequestId,
+      });
+    }
+  });
+}
+
+const isPage = ({ contentType }: EnrichmentFlow) =>
+  contentType === "web" || contentType === "substack";
+
+function startDownstreamWork(
+  flow: EnrichmentFlow,
+): Effect.Effect<void, unknown> {
+  const { background } = flow;
+  return Effect.gen(function* () {
+    if (background && !isPage(flow)) {
+      // Index the final persisted content without holding the required-media response.
+      const indexAfterBackground = Effect.andThen(
+        background,
+        indexEnrichedContent(flow),
+      );
+      if (flow.waitForIndexing) {
+        yield* indexAfterBackground;
+      } else {
+        scheduleBackgroundPart(flow, indexAfterBackground);
+      }
+      return;
+    }
+    // Page summaries do not alter canonical page chunks or gate indexing.
+    yield* keepBackgroundWork(flow);
+    yield* indexEnrichedContent(flow);
+  });
+}
+
+function indexEnrichedContent(
+  flow: EnrichmentFlow,
+): Effect.Effect<void, unknown> {
+  const { deps, entityId, contentType, processingRequestId } = flow;
+  const target = {
+    deps,
+    entityId,
+    contentType,
+    processingRequestId,
+    // The background part of a page is its summary. Without a user it cannot
+    // ask for one, but indexing can ask for the owner of the page.
+    hasSummaryInEnrichment:
+      isPage(flow) && Boolean(flow.background && deps.userId),
+  };
+  return Effect.gen(function* () {
+    if (flow.deferIndexing) return;
+    if (flow.waitForIndexing) {
+      yield* invokeIndexContentFunction(target);
+      return;
+    }
+    const indexing = scheduleIndexContentInvocation(target);
+    if (flow.background) yield* attempt(() => indexing);
+  });
+}
+
+/**
+ * Enrichers return a snapshot of the metadata. The lifecycle status is stored
+ * apart from it and can be newer by now.
+ */
+function withCurrentStatus(
+  flow: EnrichmentFlow,
+  output: EnrichContentOutput,
+): Effect.Effect<EnrichContentOutput, unknown> {
+  const { entity } = output;
+  if (!output.success || !entity) return Effect.succeed(output);
+  return attempt(() =>
+    flow.deps.storage.contentEnrichment.getContentEntityLifecycleStatus(
+      entity.id,
+    ),
+  ).pipe(
+    Effect.map((status) => ({
+      ...output,
+      entity: { ...entity, status: status ?? undefined },
+    })),
+  );
+}

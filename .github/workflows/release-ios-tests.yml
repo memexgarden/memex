@@ -1,0 +1,156 @@
+name: Release iOS tests
+
+# Builds the iOS Release simulator app on the free macos-26 runner and runs the
+# full native E2E suite on macos-26-xlarge. Shared by release-daily.yml and
+# release-mobile-native-ios.yml.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Merged main commit SHA to test
+        type: string
+        required: true
+      ios_inputs_hash:
+        description: Combined hash of mobile-ota-ios and mobile-native-ios recorded on pass
+        type: string
+        required: false
+        default: ""
+      validate_release_notes:
+        description: Validate store release notes before building
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      E2E_STRIPE_SECRET_KEY:
+        required: false
+
+env:
+  E2E_NS: mobile-ci
+  E2E_PORT_OFFSET: "7000"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build iOS test app
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Start the test backend
+        uses: ./.github/actions/ios-e2e-stack
+        with:
+          namespace: ${{ env.E2E_NS }}
+          port-offset: ${{ env.E2E_PORT_OFFSET }}
+          stripe-secret-key: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+
+      - name: Validate release notes
+        if: ${{ inputs.validate_release_notes }}
+        run: node scripts/deploy/release/check-release-notes.mjs --validate
+
+      - name: Build iOS Release simulator app
+        run: |
+          node testing/e2e/mobile/scripts/build-app.mjs "$E2E_NS" ios
+          tar -czf memex-test-build.tgz .cache/e2e/_build ".cache/e2e/${E2E_NS}-app/ios/Memex.app"
+
+      - name: Hand the test app and backend to the test job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-test-app-${{ inputs.sha }}-${{ github.run_id }}
+          path: memex-test-build.tgz
+          overwrite: true
+          retention-days: 3
+
+      - name: Tear down E2E namespace
+        if: ${{ always() }}
+        run: '[ ! -d ".cache/e2e/${E2E_NS}" ] || pnpm run e2e:ns destroy "$E2E_NS"'
+
+  test:
+    name: Run iOS simulator tests
+    needs: build
+    # The free macos-26 runner (3 cores) is too slow for the simulator tests.
+    runs-on: macos-26-xlarge
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Get the test app and backend
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ios-test-app-${{ inputs.sha }}-${{ github.run_id }}
+
+      - name: Unpack the test app and backend
+        run: tar -xzf memex-test-build.tgz && rm memex-test-build.tgz
+
+      - name: Start the test backend
+        uses: ./.github/actions/ios-e2e-stack
+        with:
+          prebuilt: "true"
+          namespace: ${{ env.E2E_NS }}
+          port-offset: ${{ env.E2E_PORT_OFFSET }}
+          stripe-secret-key: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+
+      - name: Verify iOS Release simulator app
+        run: |
+          E2E_NAMESPACE="$E2E_NS" \
+          E2E_MOBILE_PLATFORM=ios \
+          E2E_MOBILE_PROVIDER=testing/e2e/mobile/ci-device-provider.ts \
+          E2E_MOBILE_APP_ID=garden.memex.go.main \
+          E2E_MOBILE_APP_PATH="$PWD/.cache/e2e/${E2E_NS}-app/ios/Memex.app" \
+          pnpm run test:e2e:mobile
+
+      - name: Upload iOS E2E artifacts on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-e2e-ios-${{ inputs.sha }}-${{ github.run_id }}
+          path: testing/e2e/.artifacts/mobile
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Tear down E2E namespace
+        if: ${{ always() }}
+        run: '[ ! -d ".cache/e2e/${E2E_NS}" ] || pnpm run e2e:ns destroy "$E2E_NS"'
+
+  # Aggregates build and simulator test status into a single job named
+  # "iPhone tests" so release-daily.yml consumers can inspect pass/fail reliably
+  # (including build failures) and read the recorded iOS inputs hash on pass.
+  result:
+    name: iPhone tests
+    needs: [build, test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check iPhone test outcome
+        if: ${{ needs.build.result != 'success' || needs.test.result != 'success' }}
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "::error::iPhone tests failed (build=${BUILD_RESULT}, test=${TEST_RESULT})."
+          exit 1
+
+      - name: "iOS inputs hash: ${{ inputs.ios_inputs_hash }}"
+        if: ${{ needs.build.result == 'success' && needs.test.result == 'success' && inputs.ios_inputs_hash != '' }}
+        run: echo "iPhone tests passed."

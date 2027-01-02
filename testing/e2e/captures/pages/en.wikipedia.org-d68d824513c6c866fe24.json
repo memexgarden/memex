@@ -1,0 +1,25 @@
+{
+  "provenance": {
+    "source": "https://en.wikipedia.org/favicon.ico",
+    "provider": "en.wikipedia.org",
+    "capturedAt": "2026-12-27T15:05:05.583Z",
+    "license": "https://foundation.wikimedia.org/wiki/Policy:Trademark_policy",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://en.wikipedia.org/favicon.ico",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "image/vnd.microsoft.icon",
+      "last-modified": "Fri, 30 Oct 2026 13:58:26 GMT"
+    },
+    "gzipBodyFile": "en.wikipedia.org-d68d824513c6c866fe24.image.gz"
+  }
+}

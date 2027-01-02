@@ -1,0 +1,62 @@
+{
+  "provenance": {
+    "source": "https://github.com/twitterdev/postman-twitter-api/blob/master/Twitter%20API%20v2.postman_collection.json",
+    "provider": "X API v2",
+    "capturedAt": "2020-06-26T14:23:50Z",
+    "derivation": "200 Success - Request Media Fields. Joined the corporate author by author_id from 200 Success - Default Payload (2020-06-30, same collection). The URL entity has no media_key. Identifier substitutions preserve URL offsets.",
+    "redactions": [
+      "request.headers.authorization",
+      "user and post identifiers",
+      "media key",
+      "short and expanded URLs",
+      "thumbnail path"
+    ]
+  },
+  "post": {
+    "data": {
+      "attachments": {
+        "media_keys": ["13_0000000000000000022"]
+      },
+      "author_id": "000023",
+      "created_at": "2020-05-20T16:31:15.000Z",
+      "entities": {
+        "urls": [
+          {
+            "start": 154,
+            "end": 177,
+            "url": "https://t.co/REDACTED01",
+            "expanded_url": "https://twitter.com/redacted/status/0000000000000000021/video/1",
+            "display_url": "pic.twitter.com/REDACTED01"
+          }
+        ]
+      },
+      "id": "0000000000000000021",
+      "lang": "en",
+      "possibly_sensitive": false,
+      "source": "Sprinklr",
+      "text": "Testing, testing...\n\nA new way to have a convo with exactly who you want. We’re starting with a small % globally, so keep your 👀 out to see it in action. https://t.co/REDACTED01"
+    },
+    "includes": {
+      "media": [
+        {
+          "duration_ms": 46947,
+          "height": 1080,
+          "media_key": "13_0000000000000000022",
+          "preview_image_url": "https://pbs.twimg.com/media/REDACTED.jpg",
+          "public_metrics": {
+            "view_count": 6891098
+          },
+          "type": "video",
+          "width": 1920
+        }
+      ],
+      "users": [
+        {
+          "id": "000023",
+          "name": "Twitter",
+          "username": "redacted"
+        }
+      ]
+    }
+  }
+}

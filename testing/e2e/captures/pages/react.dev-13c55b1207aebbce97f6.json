@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "source": "https://react.dev/_next/data/4SPreg_r62ImUyLzo0pcc/learn/thinking-in-react.json?markdownPath=learn&markdownPath=thinking-in-react",
+    "provider": "react.dev",
+    "capturedAt": "2026-12-27T17:39:15.602Z",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://react.dev/_next/data/4SPreg_r62ImUyLzo0pcc/learn/thinking-in-react.json?markdownPath=learn&markdownPath=thinking-in-react",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "application/json"
+    },
+    "gzipBodyFile": "react.dev-13c55b1207aebbce97f6.json.gz"
+  }
+}

@@ -1,0 +1,475 @@
+import { Logic } from "@app/common/features/core/logic/logic";
+import { Effect } from "effect";
+import { assertUserCanWrite } from "@app/common/features/core/utils/read-only-demo-error";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { MEMEX_MCP_SERVER_INSTRUCTIONS } from "@app/common/features/core/utils/agent-actions/agent-action-mcp-runtime-tools";
+import { MEMEX_MCP_SERVER_INFO } from "@app/common/features/agent-actions/types";
+import {
+  AI_RUNTIME_SOURCE_PROTOCOL_HEADER,
+  AI_RUNTIME_SOURCE_REGISTRATION_ENVELOPE_VERSION,
+} from "@app/common/features/ai-runtime/types";
+import { getAvailablePlans } from "@app/common/features/core/utils/billing/billing-plan-catalog";
+import {
+  isCreditPackPlanId,
+  SaveInsufficientCreditsError,
+} from "@app/common/features/entitlements/types";
+import type { FunctionHandlerDeps } from "../../core/handlers/types";
+import { attempt } from "../../core/utils/attempt";
+import {
+  buildApiAuthContext,
+  buildMcpAuthContext,
+  ensureAuthenticatedMcpUser,
+} from "../utils/oauth";
+import {
+  handleAuthorizationClientLookup,
+  handleAuthorizationRequest,
+} from "../utils/oauth-authorization-request";
+import { handleDynamicClientRegistration } from "../utils/oauth-client-registration";
+import {
+  handleAuthorizationServerMetadata,
+  handleProtectedResourceMetadata,
+  isProtectedResourceMetadataRequest,
+  resolveProtectedResourceMetadataContext,
+} from "../utils/oauth-discovery";
+import {
+  handleAuthorizationComplete,
+  handleTokenExchange,
+} from "../utils/oauth-grants";
+import {
+  isAuthorizationServerMetadataRequest,
+  isAuthorizeClientRequest,
+  isAuthorizeCompleteRequest,
+  isAuthorizeDenyRequest,
+  isAuthorizeRequest,
+  isMcpResourceRequest,
+  isRegistrationRequest,
+  isRevokeRequest,
+  isTokenRequest,
+} from "../utils/oauth-request-paths";
+import { handleTokenRevocation } from "../utils/oauth-token-revocation";
+import { getChargedMcpToolCall } from "../utils/mcp-charged-call";
+import { isMcpReadRequest } from "../utils/mcp-read-requests";
+import { registerMemexApp } from "../utils/register-memex-app";
+import { registerMcpToolsFromCatalog } from "../utils/register-tools-from-catalog";
+import { captureBackendSentryException } from "../../core/errors/process-error-handler";
+import type { McpServerLogicInterface } from "../types";
+
+const MCP_INSUFFICIENT_CREDITS_ERROR =
+  "Insufficient Usage balance for API request. Please top up.";
+const MCP_CHARGE_UNAVAILABLE_ERROR =
+  "Memex could not check your Usage balance. Try again in a moment.";
+
+/** The payment link of the smallest credit pack, sent with the 402. It calls no Stripe API. */
+function createInsufficientCreditsPaymentLinkEffect(
+  deps: FunctionHandlerDeps,
+  userId: string,
+  planId: import("@app/common/features/entitlements/types").BillingPlanId,
+): Effect.Effect<string | null, unknown> {
+  return Effect.gen(function* () {
+    const result = yield* deps.checkoutWorkflow.checkout({
+      userId,
+      payload: { planId },
+      isSignedInSession: false,
+    });
+    if (result.status !== "payment_link") {
+      return yield* Effect.fail(
+        new Error(`Unexpected checkout status ${result.status}`),
+      );
+    }
+    return result.checkoutUrl;
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.tryPromise({
+        try: () =>
+          captureBackendSentryException(error, {
+            context: "mcp-server:insufficient-credits-payment-link",
+            extras: { userId },
+          }),
+        catch: (captureError) => captureError,
+      }).pipe(Effect.as(null)),
+    ),
+  );
+}
+
+function resolveSourceProtocolVersion(
+  request: Request,
+  authType: string,
+):
+  | typeof AI_RUNTIME_SOURCE_REGISTRATION_ENVELOPE_VERSION
+  | undefined
+  | Response {
+  const headerValue = request.headers.get(AI_RUNTIME_SOURCE_PROTOCOL_HEADER);
+  if (headerValue == null) {
+    return undefined;
+  }
+  if (
+    headerValue.trim() !==
+    String(AI_RUNTIME_SOURCE_REGISTRATION_ENVELOPE_VERSION)
+  ) {
+    return new Response(
+      JSON.stringify({
+        error: "Unsupported Memex source protocol version",
+      }),
+      {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  }
+  if (authType !== "runtime") {
+    return new Response(
+      JSON.stringify({
+        error: "Memex source protocol requires runtime authentication",
+      }),
+      {
+        status: 403,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  }
+  return AI_RUNTIME_SOURCE_REGISTRATION_ENVELOPE_VERSION;
+}
+
+function chargeMcpApiRequestEffect(params: {
+  deps: FunctionHandlerDeps;
+  userId: string;
+  parsedBody: unknown;
+  authType?: "session" | "oauth" | "apiKey" | "runtime";
+  grantedScopes?: string[] | null;
+}): Effect.Effect<Response | null, unknown> {
+  return Effect.gen(function* () {
+    const chargedCall = getChargedMcpToolCall(params.parsedBody);
+    if (!chargedCall) {
+      return null;
+    }
+    const { requiredScope } = chargedCall;
+
+    if (
+      params.authType === "oauth" &&
+      !params.grantedScopes?.includes(requiredScope)
+    ) {
+      return null;
+    }
+
+    const catalog = yield* params.deps.contentBillingWorkflow.readCatalog(
+      params.userId,
+    );
+    return yield* Effect.tryPromise({
+      try: () =>
+        params.deps.mcpRuntimeWorkflow.chargeUsageBalance({
+          userId: params.userId,
+          usageMicros: catalog.rates.apiRequestMicros,
+          priceVersion: catalog.version,
+          action: "mcp_api_request",
+          details: {
+            source: "mcp-server",
+            toolName: chargedCall.toolName,
+          },
+        }),
+      catch: (error) => error,
+    }).pipe(
+      Effect.as<Response | null>(null),
+      Effect.catch((error) => {
+        if (!(error instanceof SaveInsufficientCreditsError)) {
+          return Effect.sync(() => {
+            params.deps.services.backendSentry.captureException(error, {
+              context: "mcp-server:charge",
+              extras: { userId: params.userId },
+            });
+            return Response.json(
+              { error: MCP_CHARGE_UNAVAILABLE_ERROR },
+              { status: 503 },
+            );
+          });
+        }
+        const { id: planId } = getAvailablePlans(catalog)
+          .filter((plan) => isCreditPackPlanId(plan.id))
+          .reduce((smallest, plan) =>
+            plan.amount < smallest.amount ? plan : smallest,
+          );
+        return createInsufficientCreditsPaymentLinkEffect(
+          params.deps,
+          params.userId,
+          planId,
+        ).pipe(
+          Effect.map(
+            (checkoutUrl) =>
+              new Response(
+                JSON.stringify({
+                  error: MCP_INSUFFICIENT_CREDITS_ERROR,
+                  ...(checkoutUrl
+                    ? {
+                        planId,
+                        checkoutUrl,
+                      }
+                    : {}),
+                }),
+                {
+                  status: 402,
+                  headers: {
+                    "Content-Type": "application/json",
+                  },
+                },
+              ),
+          ),
+        );
+      }),
+    );
+  });
+}
+
+type AcceptedMcpRequest = {
+  authentication: Exclude<
+    Awaited<ReturnType<typeof ensureAuthenticatedMcpUser>>,
+    Response
+  >;
+  sourceProtocolVersion: Exclude<
+    ReturnType<typeof resolveSourceProtocolVersion>,
+    Response
+  >;
+  parsedBody: unknown;
+};
+
+/** Answers the OAuth routes, or signs in the caller of a protocol request. */
+function acceptMcpRequestEffect(
+  payload: unknown,
+  deps: FunctionHandlerDeps,
+  request: Request,
+): Effect.Effect<Response | AcceptedMcpRequest, unknown> {
+  return Effect.gen(function* () {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204 });
+    }
+
+    if (isProtectedResourceMetadataRequest(request)) {
+      const metadataContext =
+        resolveProtectedResourceMetadataContext(request) ??
+        buildApiAuthContext(request);
+      return handleProtectedResourceMetadata(metadataContext);
+    }
+
+    if (isAuthorizationServerMetadataRequest(request)) {
+      return handleAuthorizationServerMetadata(buildApiAuthContext(request));
+    }
+
+    if (isRegistrationRequest(request)) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+
+      return yield* handleDynamicClientRegistration(request, deps);
+    }
+
+    if (isAuthorizeRequest(request)) {
+      if (request.method !== "GET") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+
+      return yield* handleAuthorizationRequest(request, deps);
+    }
+
+    if (isAuthorizeDenyRequest(request)) {
+      if (request.method !== "GET") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+
+      return yield* handleAuthorizationRequest(request, deps, "denied");
+    }
+
+    if (isAuthorizeClientRequest(request)) {
+      if (request.method !== "GET") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+
+      return yield* handleAuthorizationClientLookup(request, deps);
+    }
+
+    if (isAuthorizeCompleteRequest(request)) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+
+      return yield* handleAuthorizationComplete(request, deps);
+    }
+
+    if (isTokenRequest(request)) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+
+      return yield* handleTokenExchange(request, deps);
+    }
+
+    if (isRevokeRequest(request)) {
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+
+      return yield* handleTokenRevocation(request, deps);
+    }
+
+    if (!isMcpResourceRequest(request)) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    const authContext = buildMcpAuthContext(request);
+    const authentication = yield* attempt(() =>
+      ensureAuthenticatedMcpUser(request, deps, authContext),
+    );
+    if (authentication instanceof Response) {
+      return authentication;
+    }
+    // MCP authenticates here instead of using the function dispatcher's session.
+    yield* Effect.try({
+      try: () => assertUserCanWrite(authentication.userId),
+      catch: (error) => error,
+    });
+    const sourceProtocolVersion = resolveSourceProtocolVersion(
+      request,
+      authentication.authType,
+    );
+    if (sourceProtocolVersion instanceof Response) {
+      return sourceProtocolVersion;
+    }
+
+    const parsedBody: unknown =
+      request.method === "POST"
+        ? yield* attempt(() => request.json()).pipe(
+            Effect.catch(() =>
+              Effect.succeed(typeof payload === "object" ? payload : {}),
+            ),
+          )
+        : payload;
+    return { authentication, sourceProtocolVersion, parsedBody };
+  });
+}
+
+function answerMcpRequestEffect({
+  accepted: { authentication, sourceProtocolVersion, parsedBody },
+  deps,
+  request,
+  isRead,
+}: {
+  accepted: AcceptedMcpRequest;
+  deps: FunctionHandlerDeps;
+  request: Request;
+  isRead: boolean;
+}): Effect.Effect<Response, unknown> {
+  return Effect.gen(function* () {
+    const readSignal = isRead ? request.signal : undefined;
+    const userDeps: FunctionHandlerDeps = {
+      ...deps,
+      // An accepted write must not see the disconnect of its caller.
+      request: isRead
+        ? request
+        : new Request(request.url, {
+            method: request.method,
+            headers: request.headers,
+          }),
+      userId: authentication.userId,
+      invokeRegisteredFunction: deps.invokeRegisteredFunction
+        ? (name, input, options) =>
+            deps.invokeRegisteredFunction!(name, input, {
+              ...options,
+              signal: options?.signal ?? readSignal,
+              userId: options?.userId ?? authentication.userId,
+            })
+        : undefined,
+    };
+    const context = {
+      userDeps,
+      enforceScopes:
+        authentication.authType === "oauth" ||
+        authentication.authType === "runtime",
+      grantedScopes: authentication.grantedScopes ?? undefined,
+      authType: authentication.authType,
+    };
+
+    const server = new McpServer(MEMEX_MCP_SERVER_INFO, {
+      instructions: MEMEX_MCP_SERVER_INSTRUCTIONS,
+    });
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    yield* registerMcpToolsFromCatalog(
+      server,
+      {
+        ...context,
+        oauthClientId: authentication.clientId,
+        runtimeExecutionId: authentication.runtimeExecutionId,
+        sourceProtocolVersion,
+      },
+      parsedBody,
+    );
+    registerMemexApp(server, context);
+
+    return yield* Effect.gen(function* () {
+      const creditError = yield* chargeMcpApiRequestEffect({
+        deps: userDeps,
+        userId: authentication.userId,
+        parsedBody,
+        authType: authentication.authType,
+        grantedScopes: authentication.grantedScopes,
+      }).pipe(Effect.uninterruptible);
+      if (creditError) return creditError;
+
+      yield* attempt(() => server.connect(transport));
+      return yield* attempt(() =>
+        transport.handleRequest(request, { parsedBody }),
+      );
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          userDeps.services.logger.error("MCP request failed", { error });
+          return new Response(
+            JSON.stringify({ error: "Internal Server Error" }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }),
+      ),
+      // Only a released read closes here. A GET stream outlives this handler.
+      Effect.onInterrupt(() => Effect.promise(() => server.close())),
+    );
+  });
+}
+
+/** Keeps HTTP handler composition thin while owning the MCP request workflow. */
+export class McpServerLogic
+  extends Logic<FunctionHandlerDeps, Record<string, never>>
+  implements McpServerLogicInterface
+{
+  constructor(deps: FunctionHandlerDeps) {
+    super({ deps, initialState: {} });
+  }
+
+  execute = (payload: unknown): Effect.Effect<Response, unknown> => {
+    const { deps } = this;
+    const { request } = deps;
+    if (!request) return Effect.fail(new Error("Missing request object"));
+
+    // Rule W: sign-in, OAuth grants and tool writes finish after a disconnect.
+    return Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const accepted = yield* acceptMcpRequestEffect(payload, deps, request);
+        if (accepted instanceof Response) return accepted;
+
+        const isRead = isMcpReadRequest(
+          accepted.parsedBody,
+          deps.mcpRuntimeWorkflow.isReadAction,
+        );
+        const answer = answerMcpRequestEffect({
+          accepted,
+          deps,
+          request,
+          isRead,
+        });
+        return yield* isRead ? restore(answer) : answer;
+      }),
+    );
+  };
+}

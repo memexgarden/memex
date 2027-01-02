@@ -1,0 +1,76 @@
+name: Confirm the start of a release
+
+# Each workflow that a person can start to release calls this first. A release
+# that GitHub Actions started itself, such as the hourly one, goes on at once.
+# Any other release waits until the operator approves it with Touch ID or
+# Face ID. See "Start a release by hand" in `docs/agents/release-pipeline.md`.
+on:
+  workflow_call:
+    inputs:
+      repeatable:
+        description: Whether a second attempt may ask again. Only for a workflow whose last step asks too.
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      attempt:
+        description: The attempt that was confirmed. GitHub reuses it when a person runs one later job again.
+        value: ${{ jobs.confirm.outputs.attempt }}
+
+permissions:
+  contents: read
+
+jobs:
+  confirm:
+    name: Confirm a release that was started by hand
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # GitHub sets the account itself, also when a person runs an automatic
+    # release again. This job never skips, because a skipped job would also skip
+    # the jobs after it.
+    env:
+      AUTOMATIC: ${{ github.triggering_actor == 'github-actions[bot]' }}
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      # Another branch can hold code that nobody reviewed, and the approval step
+      # gets the token of the operations repository.
+      - name: Refuse a release that does not run on main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Start releases with --ref main."
+          exit 1
+
+      - name: Refuse a second attempt
+        if: ${{ github.run_attempt > 1 && !inputs.repeatable }}
+        run: |
+          echo "::error::A release cannot run again. Start a new release instead."
+          exit 1
+
+      - name: Continue an automatic release
+        if: ${{ env.AUTOMATIC == 'true' }}
+        run: echo "GitHub Actions started this release, so it needs no approval."
+
+      - name: Check out the release scripts
+        if: ${{ env.AUTOMATIC != 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Never the branch of the run, because the script gets the token.
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts/deploy/release
+
+      - name: Set up pinned Node
+        if: ${{ env.AUTOMATIC != 'true' }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Wait for the operator's approval
+        if: ${{ env.AUTOMATIC != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.MEMEX_OPS_DISPATCH_TOKEN }}
+          OPS_REPOSITORY: ${{ vars.OPS_REPOSITORY }}
+        run: node scripts/deploy/release/confirm-start.mjs

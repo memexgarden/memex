@@ -1,0 +1,29 @@
+{
+  "provenance": {
+    "source": "https://getbootstrap.com/docs/5.3/assets/Scripts.astro_astro_type_script_index_0_lang.D9qkKYrx.js",
+    "provider": "getbootstrap.com",
+    "capturedAt": "2026-12-27T17:38:44.599Z",
+    "license": "https://opensource.org/license/mit",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://getbootstrap.com/docs/5.3/assets/Scripts.astro_astro_type_script_index_0_lang.D9qkKYrx.js",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "application/javascript; charset=utf-8",
+      "last-modified": "Mon, 23 Nov 2026 22:02:46 GMT"
+    },
+    "gzipBodyFile": "getbootstrap.com-2a14e3b021eef6856b74.js.gz"
+  }
+}

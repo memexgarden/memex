@@ -1,0 +1,41 @@
+name: Affected tests
+run-name: Affected client tests
+
+# `scripts/checks/remote-client-tests.mjs` pushes a temporary branch for one run
+# and deletes it afterwards. The commit message holds the shards and the tests.
+on:
+  push:
+    branches: ["affected-tests/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affected-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  client:
+    name: Tests (client-${{ matrix.shard }})
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event.head_commit.message).shards }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          client-only: true
+
+      - name: Run tests
+        env:
+          MEMEX_SELECTED_TESTS: ${{ toJSON(fromJSON(github.event.head_commit.message).tests) }}
+        run: pnpm run test:app --shard=client-${{ matrix.shard }}

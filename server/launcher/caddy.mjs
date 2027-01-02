@@ -1,0 +1,255 @@
+import { Effect } from "effect";
+import { io, writeSharedFile } from "./io.mjs";
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { URL } from "node:url";
+import { isPublicAddress } from "./public-origin.mjs";
+
+function selfHostedGlobalOptions({ defaultSni, directives }) {
+  // The merged gateway also serves the internal API. Only the public site
+  // overrides this bind. Custom proxy files keep their own listener policy.
+  const loopback = directives === undefined ? "" : "127.0.0.1";
+  return `{
+\tadmin off${defaultSni ? `\n\tdefault_sni ${defaultSni}` : ""}
+\tpersist_config off${loopback ? `\n\tdefault_bind ${loopback}` : ""}
+\tservers ${loopback}:{$MEMEX_GATEWAY_LISTEN_PORT:8000} {
+\t\ttrusted_proxies static private_ranges
+\t}
+\tlog {
+\t\tformat filter {
+\t\t\trequest>uri regexp "[?#].*$" ""
+\t\t\trequest>headers>X-Memex-Key delete
+\t\t\trequest>headers>X-Api-Key delete
+\t\t\trequest>headers>Apikey delete
+\t\t\trequest>headers>Authorization delete
+\t\t\trequest>headers>Proxy-Authorization delete
+\t\t\trequest>headers>Cookie delete
+\t\t\tresp_headers>Set-Cookie delete
+\t\t\trequest>headers>X-Provider-Runtime-Token delete
+\t\t\trequest>headers>X-Agent-Service-Token delete
+\t\t\trequest>headers>X-Background-Worker-Token delete
+\t\t\trequest>headers>X-Memex-User-Jwt delete
+\t\t\trequest>headers>X-Memex-Storage-Gateway-Secret delete
+\t\t\trequest>headers>X-Memex-Auth-Gateway-Secret delete
+\t\t\trequest>headers>X-Memex-Migration-Worker-Token delete
+\t\t\trequest>headers>X-Memex-Migration-Source-Key delete
+\t\t\trequest>headers>X-Upstream-Bearer-Token delete
+\t\t\trequest>headers>X-Groq-Api-Key delete
+\t\t\trequest>headers>Referer regexp "[?#].*$" ""
+\t\t\tresp_headers>Location regexp "[?#].*$" ""
+\t\t\tresp_headers>Set-Auth-Token delete
+\t\t\twrap json
+\t\t}
+\t}
+}
+`;
+}
+
+function nativeSiteOptions(siteAddress) {
+  if (!URL.canParse(siteAddress)) return {};
+  const { hostname, protocol } = new URL(siteAddress);
+  const address = hostname.replace(/^\[|\]$/g, "");
+  if (["localhost", "127.0.0.1", "::1"].includes(address)) {
+    // A Host matcher by itself would still allow remote connections.
+    return { directives: address === "::1" ? "bind [::1]" : "" };
+  }
+  if (protocol !== "https:") return {};
+  if (!isPublicAddress(address)) return { directives: 'bind ""' };
+  // IP clients typically omit SNI. Let's Encrypt issues IP certificates
+  // only via its short-lived profile. Caddy handles renewals.
+  return {
+    defaultSni: address,
+    directives: `bind ""
+\ttls {
+\t\tissuer acme {
+\t\t\tdir https://acme-v02.api.letsencrypt.org/directory
+\t\t\tprofile shortlived
+\t\t}
+\t}`,
+  };
+}
+
+function stripLeadingGlobalOptions(source) {
+  let index = 0;
+  const len = source.length;
+  while (index < len) {
+    const ch = source[index];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      index += 1;
+    } else if (ch === "#") {
+      while (index < len && source[index] !== "\n") index += 1;
+    } else {
+      break;
+    }
+  }
+  if (source[index] !== "{") return source;
+  const afterOpen = source[index + 1];
+  if (
+    afterOpen !== undefined &&
+    afterOpen !== " " &&
+    afterOpen !== "\t" &&
+    afterOpen !== "\r" &&
+    afterOpen !== "\n" &&
+    afterOpen !== "#"
+  ) {
+    return source;
+  }
+
+  let depth = 0;
+  let inDoubleQuote = false;
+  let inBacktick = false;
+  while (index < len) {
+    const ch = source[index];
+    if (inDoubleQuote) {
+      if (ch === "\\") {
+        index += 2;
+        continue;
+      }
+      if (ch === '"') inDoubleQuote = false;
+    } else if (inBacktick) {
+      if (ch === "`") inBacktick = false;
+    } else if (ch === "#") {
+      while (index < len && source[index] !== "\n") index += 1;
+      continue;
+    } else if (ch === '"') {
+      inDoubleQuote = true;
+    } else if (ch === "`") {
+      inBacktick = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        index += 1;
+        break;
+      }
+    }
+    index += 1;
+  }
+  return source.slice(index).trimStart();
+}
+
+export function applySelfHostedGatewayProxy(gateway, config, serverPort) {
+  const baseGatewayCaddyfile =
+    gateway.env.MEMEX_GATEWAY_CADDYFILE ||
+    path.join(
+      config.repoRoot,
+      "server/services/railway/rest-gateway/Caddyfile",
+    );
+  const proxyCaddyfile =
+    config.env.MEMEX_PROXY_CADDYFILE?.trim() ||
+    path.join(
+      config.repoRoot,
+      "client/touchpoints/self-hosting/proxy/Caddyfile",
+    );
+  const caddyDataDir =
+    config.env.XDG_DATA_HOME?.trim() || path.join(config.dataDir, "caddy");
+  const caddyConfigDir =
+    config.env.XDG_CONFIG_HOME?.trim() || path.join(config.stateDir, "caddy");
+  const mergedCaddyfile = path.join(config.stateDir, "caddy", "Caddyfile");
+
+  // Only the public site may leave the container's loopback interface.
+  const proxy = config.env.MEMEX_DOCKER_INGRESS === "proxy";
+  const siteAddress = proxy
+    ? "http://:8080"
+    : config.env.MEMEX_CADDY_SITE_ADDRESS?.trim() || ":80";
+  const siteOptions = config.env.MEMEX_PROXY_CADDYFILE?.trim()
+    ? {}
+    : proxy
+      ? { directives: 'bind ""' }
+      : nativeSiteOptions(siteAddress);
+  gateway.env = {
+    ...gateway.env,
+    MEMEX_GATEWAY_CADDYFILE: mergedCaddyfile,
+    MEMEX_CADDY_SITE_ADDRESS: siteAddress,
+    MEMEX_CADDY_SITE_OPTIONS: siteOptions.directives ?? "",
+    MEMEX_SERVER_UPSTREAM:
+      config.env.MEMEX_SERVER_UPSTREAM?.trim() || `127.0.0.1:${serverPort}`,
+    MEMEX_AUTH_GATEWAY_SECRET: config.credentials.authGatewaySecret,
+    XDG_DATA_HOME: caddyDataDir,
+    XDG_CONFIG_HOME: caddyConfigDir,
+  };
+
+  const originalBeforeStart = gateway.beforeStart;
+  gateway.beforeStart = () =>
+    Effect.gen(function* () {
+      if (originalBeforeStart) {
+        yield* originalBeforeStart();
+      }
+      yield* io(() => mkdir(caddyDataDir, { recursive: true, mode: 0o700 }));
+      yield* io(() => mkdir(caddyConfigDir, { recursive: true, mode: 0o700 }));
+      const [gatewaySource, proxySource] = yield* Effect.all(
+        [
+          io((signal) =>
+            readFile(baseGatewayCaddyfile, { encoding: "utf8", signal }),
+          ),
+          io((signal) =>
+            readFile(proxyCaddyfile, { encoding: "utf8", signal }),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const merged = [
+        selfHostedGlobalOptions(siteOptions).trimEnd(),
+        stripLeadingGlobalOptions(gatewaySource).trimEnd(),
+        stripLeadingGlobalOptions(proxySource).trimEnd(),
+        "",
+      ].join("\n\n");
+      yield* writeSharedFile(mergedCaddyfile, merged, {
+        mode: 0o600,
+        directoryMode: 0o700,
+      });
+    });
+}
+
+const LOCAL_WORKERS_ACCESS_LOG_TAG_DIRECTIVES = [
+  "\t@workers_key {",
+  "\t\theader X-Memex-Key {$MEMEX_WORKERS_KEY}",
+  "\t}",
+  "\tlog_append @workers_key memex_internal_caller workers",
+].join("\n");
+
+export function injectLocalWorkersAccessLogTag(source) {
+  if (source.includes("memex_internal_caller")) {
+    return source;
+  }
+  const afterGlobal = stripLeadingGlobalOptions(source);
+  const globalEndOffset = source.length - afterGlobal.length;
+  const anchor = "\tlog {\n";
+  const index = source.indexOf(anchor, globalEndOffset);
+  if (index === -1) {
+    return source;
+  }
+  return `${source.slice(0, index)}${LOCAL_WORKERS_ACCESS_LOG_TAG_DIRECTIVES}\n\n${source.slice(index)}`;
+}
+
+export function applyLocalGatewayIdleTagging(gateway, config) {
+  const baseGatewayCaddyfile =
+    gateway.env.MEMEX_GATEWAY_CADDYFILE ||
+    path.join(
+      config.repoRoot,
+      "server/services/railway/rest-gateway/Caddyfile",
+    );
+  const localCaddyfile = path.join(config.stateDir, "caddy", "local.Caddyfile");
+
+  gateway.env = {
+    ...gateway.env,
+    MEMEX_GATEWAY_CADDYFILE: localCaddyfile,
+  };
+
+  const originalBeforeStart = gateway.beforeStart;
+  gateway.beforeStart = () =>
+    Effect.gen(function* () {
+      if (originalBeforeStart) {
+        yield* originalBeforeStart();
+      }
+      const source = yield* io((signal) =>
+        readFile(baseGatewayCaddyfile, { encoding: "utf8", signal }),
+      );
+      const tagged = injectLocalWorkersAccessLogTag(source);
+      yield* writeSharedFile(localCaddyfile, tagged, {
+        mode: 0o600,
+        directoryMode: 0o700,
+      });
+    });
+}

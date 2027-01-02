@@ -1,0 +1,36 @@
+import { memexSocialProviderModeSchema } from "@app/common/features/self-hosting/utils/providers";
+import type { MemexSocialOperation } from "@app/common/features/self-hosting/types";
+import { getSocialContentProviderCapabilities } from "../../src/features/social-content/types";
+
+const SELECTABLE_PROVIDER_MODES = memexSocialProviderModeSchema.options.filter(
+  (mode) => mode !== "disabled",
+);
+
+export function requireExplicitSocialContentProvider(
+  operation: MemexSocialOperation,
+): void {
+  const platform = operation.split("-")[0].toUpperCase();
+  const key = `MEMEX_SOCIAL_${platform}_PROVIDER_MODE`;
+  const configuredMode =
+    process.env[key]?.trim() || process.env.MEMEX_SOCIAL_PROVIDER_MODE?.trim();
+  const parsedMode = memexSocialProviderModeSchema.safeParse(configuredMode);
+
+  if (!parsedMode.success || parsedMode.data === "disabled") {
+    throw new Error(
+      `MEMEX_SOCIAL_PROVIDER_MODE or ${key} must be explicitly set to ` +
+        `${SELECTABLE_PROVIDER_MODES.join(", ")} for ${operation}`,
+    );
+  }
+
+  const capabilities = getSocialContentProviderCapabilities();
+  if (!capabilities.configured) {
+    throw new Error(
+      `Social provider ${parsedMode.data} is not fully configured for ${operation}`,
+    );
+  }
+  if (!capabilities.operations.includes(operation)) {
+    throw new Error(
+      `Social provider ${parsedMode.data} does not enable ${operation}`,
+    );
+  }
+}

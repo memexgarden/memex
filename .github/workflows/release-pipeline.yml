@@ -1,0 +1,488 @@
+name: Release pipeline
+
+# Release runs from its timer (hourly/daily) or on request. Release rehearsal runs
+# on request and takes every target up to its publish step, then stops:
+# it changes no store, repository, deployment or ledger entry.
+on:
+  workflow_call:
+    outputs:
+      product_sha:
+        value: ${{ jobs.plan.outputs.sha }}
+      published_tag:
+        value: ${{ jobs.backend.outputs.published_tag }}
+      needs_native_prepare:
+        value: ${{ jobs.plan.outputs.needs_native_prepare }}
+    inputs:
+      sha:
+        type: string
+      rehearsal:
+        type: boolean
+        default: false
+      cadence:
+        type: string
+        default: all
+      require_ci_passed:
+        type: boolean
+        default: false
+      phone_tests_run:
+        type: string
+        default: ""
+      fix_shas:
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
+  MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
+  MEMEX_MIN_EXTENSION_VERSION: ${{ vars.MEMEX_MIN_EXTENSION_VERSION }}
+  MEMEX_RECOMMENDED_EXTENSION_VERSION: ${{ vars.MEMEX_RECOMMENDED_EXTENSION_VERSION }}
+  MEMEX_SCHEMA_VERSION: ${{ vars.MEMEX_SCHEMA_VERSION }}
+  MEMEX_SELF_HOSTED_ENABLED: ${{ vars.MEMEX_SELF_HOSTED_ENABLED }}
+
+jobs:
+  plan:
+    name: Plan changed release targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha || steps.precheck.outputs.sha }}
+      skip_android_tests: ${{ steps.phone_tests.outputs.skip_android_tests || 'false' }}
+      skip_ios_tests: ${{ steps.phone_tests.outputs.skip_ios_tests || 'false' }}
+      # The plan of an older commit has only the output of each target.
+      has_targets: >-
+        ${{ contains(toJSON(steps.plan.outputs), '_has_targets": "true"') }}
+      hashes: ${{ steps.plan.outputs.hashes || '{}' }}
+      needs_native_prepare: ${{ steps.plan.outputs.needs_native_prepare || 'false' }}
+      self_hosted_has_targets: ${{ steps.plan.outputs.self_hosted_has_targets || 'false' }}
+      native_tag: ${{ steps.plan.outputs.native_tag || '' }}
+      self_hosted_previous: ${{ steps.plan.outputs.self_hosted_previous || 'false' }}
+      backend_targets: ${{ steps.plan.outputs.backend_targets || '{}' }}
+      backend_target_ids: ${{ steps.plan.outputs.backend_target_ids || '' }}
+      backend_has_targets: ${{ steps.plan.outputs.backend_has_targets || 'false' }}
+      mobile_ota_targets: ${{ steps.plan.outputs.mobile_ota_targets || '{}' }}
+      mobile_ota_has_targets: ${{ steps.plan.outputs.mobile_ota_has_targets }}
+      mobile_native_targets: ${{ steps.plan.outputs.mobile_native_targets || '{}' }}
+      mobile_native_has_targets: ${{ steps.plan.outputs.mobile_native_has_targets }}
+      extension_targets: ${{ steps.plan.outputs.extension_targets || '{}' }}
+      extension_has_targets: ${{ steps.plan.outputs.extension_has_targets }}
+      obsidian_targets: ${{ steps.plan.outputs.obsidian_targets || '{}' }}
+      obsidian_has_targets: ${{ steps.plan.outputs.obsidian_has_targets }}
+      sdk_targets: ${{ steps.plan.outputs.sdk_targets || '{}' }}
+      sdk_has_targets: ${{ steps.plan.outputs.sdk_has_targets }}
+      agent_plugins_targets: ${{ steps.plan.outputs.agent_plugins_targets || '{}' }}
+      agent_plugins_has_targets: ${{ steps.plan.outputs.agent_plugins_has_targets }}
+    steps:
+      - name: Check out release revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the release revision to be on main
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Release revision must be a commit on main."
+            exit 1
+          fi
+          test -f scripts/deploy/release/prepare-plan.mjs || {
+            echo "::error::This revision predates the scheduled release pipeline. Choose a newer commit on main."
+            exit 1
+          }
+
+      - name: Set up pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      # Runs before pnpm install so empty hourly runs end fast and green.
+      - name: Select commit and check whether work is needed
+        id: precheck
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+          CADENCE: ${{ inputs.cadence }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+          REQUIRE_CI_PASSED: ${{ inputs.require_ci_passed }}
+          FIX_SHAS: ${{ inputs.fix_shas }}
+          LEDGER_FILE: ${{ runner.temp }}/release-ledger.json
+        run: node scripts/deploy/release/prepare-plan.mjs
+
+      # The dependencies must match the commit whose inputs are hashed.
+      - name: Check out the selected commit
+        if: ${{ steps.precheck.outputs.should_run == 'true' }}
+        env:
+          RELEASE_SHA: ${{ steps.precheck.outputs.sha }}
+        run: git checkout --detach "$RELEASE_SHA"
+
+      - name: Set up Node, pnpm, and dependencies
+        if: ${{ steps.precheck.outputs.should_run == 'true' }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-cache: "false"
+
+      - name: Check daily phone test status
+        id: phone_tests
+        if: ${{ steps.precheck.outputs.should_run == 'true' && !inputs.rehearsal }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PHONE_TESTS_RUN: ${{ inputs.phone_tests_run }}
+          RELEASE_SHA: ${{ steps.precheck.outputs.sha }}
+        run: |
+          node scripts/deploy/release/phone-test-status.mjs check \
+            --phone-tests-run "$PHONE_TESTS_RUN" \
+            --sha "$RELEASE_SHA" \
+            --out "$RUNNER_TEMP/phone-pause.json" \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: Compute target hashes and release plan
+        id: plan
+        if: ${{ steps.precheck.outputs.should_run == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CADENCE: ${{ inputs.cadence }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+          RELEASE_SHA: ${{ steps.precheck.outputs.sha }}
+        run: |
+          set -euo pipefail
+          SHA="$RELEASE_SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+          HASHES_FILE="$RUNNER_TEMP/release-hashes.json"
+          LEDGER_FILE="$RUNNER_TEMP/release-ledger.json"
+
+          node scripts/deploy/release/target-hashes.mjs --ref "$SHA" > "$HASHES_FILE"
+          if [ ! -f "$LEDGER_FILE" ]; then
+            node scripts/deploy/release/ledger.mjs read > "$LEDGER_FILE"
+          fi
+          echo "self_hosted_previous=$(jq 'has("self-hosted")' "$LEDGER_FILE")" >> "$GITHUB_OUTPUT"
+          if [ "$MEMEX_SELF_HOSTED_ENABLED" = true ] && [ "$REHEARSAL" != true ]; then
+            if ! NATIVE_TAG=$(node scripts/deploy/release/native-candidate.mjs "$HASHES_FILE" "$LEDGER_FILE"); then
+              echo "::warning::Native selection failed. Deferring installer promotion."
+              NATIVE_TAG=""
+            fi
+            echo "native_tag=$NATIVE_TAG" >> "$GITHUB_OUTPUT"
+            if [ -z "$NATIVE_TAG" ]; then export MEMEX_WAIT_FOR_CANDIDATE=true; fi
+          fi
+          if [ "$MEMEX_SELF_HOSTED_ENABLED" != true ] && [ "$REHEARSAL" != true ] && jq -es '.[0].web != .[1].web.hash' "$HASHES_FILE" "$LEDGER_FILE" >/dev/null; then
+            node scripts/deploy/release/self-hosted.mjs require-unpublished
+          fi
+          PLAN_FLAGS=(--cadence "${CADENCE:-all}")
+          if [ "$REHEARSAL" = "true" ]; then PLAN_FLAGS+=(--rehearsal); fi
+          if [ "$CADENCE" = "daily" ]; then PLAN_FLAGS+=(--keep-newer-than "$SHA"); fi
+          if [ -f "$RUNNER_TEMP/phone-pause.json" ]; then PLAN_FLAGS+=(--phone-pause-file "$RUNNER_TEMP/phone-pause.json"); fi
+          node scripts/deploy/release/plan.mjs \
+            --hashes-file "$HASHES_FILE" \
+            --ledger-file "$LEDGER_FILE" \
+            "${PLAN_FLAGS[@]}" \
+            --github-output "$GITHUB_OUTPUT"
+
+  # Nothing below deploys unless the full suite passed on this commit.
+  suite:
+    name: Full suite
+    needs: plan
+    if: ${{ needs.plan.outputs.has_targets == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: black-box-${{ github.ref }}
+      queue: max
+    uses: ./.github/workflows/black-box-run.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+    secrets: inherit
+
+  installer-rehearsal:
+    name: Verify the installer with temporary signing keys
+    needs: plan
+    if: ${{ !inputs.rehearsal && vars.MEMEX_SELF_HOSTED_ENABLED != 'true' && fromJSON(needs.plan.outputs.backend_targets).web }}
+    uses: ./.github/workflows/release-installer-rehearsal.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+
+  self-hosted:
+    permissions:
+      contents: read
+      actions: read
+    needs: plan
+    if: ${{ inputs.rehearsal }}
+    uses: ./.github/workflows/release-self-hosted.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      rehearsal: true
+      previous: ${{ needs.plan.outputs.self_hosted_previous == 'true' }}
+
+  backend:
+    outputs:
+      published_tag: ${{ steps.record_native.outputs.tag }}
+    name: Release hosted targets via memex-ops
+    env:
+      BACKEND_TARGETS: ${{ needs.plan.outputs.backend_targets }}
+      BACKEND_TARGET_IDS: ${{ needs.plan.outputs.backend_target_ids }}
+    needs: [plan, suite, self-hosted]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          needs.suite.result == 'success' &&
+          needs.plan.outputs.backend_has_targets == 'true' &&
+          (!inputs.rehearsal || needs.self-hosted.result == 'success') }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Refuse a second attempt
+        if: ${{ github.run_attempt > 1 && !inputs.rehearsal }}
+        run: |
+          echo "::error::A second attempt skips the approval. Start a new release instead."
+          exit 1
+
+      - name: Check out release revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan hosted build
+        id: build_plan
+        run: |
+          set -euo pipefail
+          jq -r '
+            "need_build=\(has("web") or has("backend-functions-always-on") or has("backend-functions-serverless"))",
+            "need_mcp_check=\(has("backend-functions-always-on"))"
+          ' <<< "$BACKEND_TARGETS" >> "$GITHUB_OUTPUT"
+
+      - name: Set up pinned Node
+        if: ${{ steps.build_plan.outputs.need_build != 'true' }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Set up Node, pnpm, and dependencies
+        if: ${{ steps.build_plan.outputs.need_build == 'true' }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-cache: "false"
+
+      - name: Download the tested Linux archive
+        if: ${{ needs.plan.outputs.self_hosted_has_targets == 'true' && !inputs.rehearsal }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.native_tag }}
+        run: gh release download "$TAG" --dir candidate --pattern bundle.tar.gz --pattern release-manifest.json
+
+      - name: Reject stale native candidates on retries
+        if: ${{ needs.plan.outputs.self_hosted_has_targets == 'true' && !inputs.rehearsal }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/deploy/release/self-hosted.mjs check-current
+
+      - name: Stage the verified installer
+        id: stage
+        continue-on-error: ${{ needs.plan.outputs.self_hosted_has_targets != 'true' }}
+        if: ${{ !inputs.rehearsal && vars.MEMEX_SELF_HOSTED_ENABLED == 'true' && fromJSON(needs.plan.outputs.backend_targets).web }}
+        env:
+          MEMEX_PREVIOUS: ${{ needs.plan.outputs.self_hosted_previous }}
+          MEMEX_NATIVE_TAG: ${{ needs.plan.outputs.native_tag }}
+          MEMEX_NEW_BUNDLE: ${{ needs.plan.outputs.self_hosted_has_targets }}
+        run: node scripts/deploy/release/self-hosted.mjs stage
+
+      - name: Defer website
+        if: ${{ steps.stage.outcome == 'failure' }}
+        run: node scripts/deploy/release/self-hosted.mjs defer-web
+
+      - name: Build changed public hosted artifacts
+        id: artifacts
+        if: ${{ steps.build_plan.outputs.need_build == 'true' && env.BACKEND_TARGET_IDS != '' }}
+        env:
+          PRODUCT_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/hosted-artifacts"
+          node scripts/deploy/release/build-hosted-artifacts.mjs \
+            --targets "$BACKEND_TARGETS" \
+            --ref "$PRODUCT_SHA" \
+            --out "$OUT_DIR" \
+            --github-output "$GITHUB_OUTPUT"
+          echo "artifact_name=hosted-release-artifacts-${PRODUCT_SHA}-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload prebuilt hosted artifacts
+        if: ${{ steps.artifacts.outputs.has_artifacts == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifacts.outputs.artifact_name }}
+          path: ${{ runner.temp }}/hosted-artifacts
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Remember the last released MCP functions revision
+        id: previous
+        if: ${{ steps.build_plan.outputs.need_mcp_check == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PREVIOUS_SHA=$(node scripts/deploy/release/ledger.mjs read --targets backend-functions-always-on | jq -r '.["backend-functions-always-on"].sha // empty')
+          echo "sha=${PREVIOUS_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch and watch backend release
+        if: ${{ env.BACKEND_TARGET_IDS != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.MEMEX_OPS_DISPATCH_TOKEN }}
+          OPS_REPOSITORY: ${{ vars.OPS_REPOSITORY }}
+          PRODUCT_SHA: ${{ needs.plan.outputs.sha }}
+          HAS_ARTIFACTS: ${{ steps.artifacts.outputs.has_artifacts }}
+          ARTIFACT_NAME: ${{ steps.artifacts.outputs.artifact_name }}
+          ARTIFACT_MANIFEST: ${{ steps.artifacts.outputs.artifact_manifest }}
+          HASHES_JSON: ${{ needs.plan.outputs.hashes }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+        run: node scripts/deploy/release/dispatch-backend.mjs
+
+      - name: Ask for a ChatGPT MCP rescan when MCP tools changed
+        if: ${{ !inputs.rehearsal && steps.build_plan.outputs.need_mcp_check == 'true' }}
+        env:
+          PREVIOUS_SHA: ${{ steps.previous.outputs.sha }}
+          PRODUCT_SHA: ${{ needs.plan.outputs.sha }}
+        run: node scripts/deploy/release/check-mcp-rescan.mjs
+
+      - name: Record released hosted targets in ledger
+        if: ${{ !inputs.rehearsal }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRODUCT_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          while IFS=$'\t' read -r TARGET_ID TARGET_HASH; do
+            [ -n "$TARGET_ID" ] || continue
+            node scripts/deploy/release/ledger.mjs record \
+              --target "$TARGET_ID" \
+              --hash "$TARGET_HASH" \
+              --sha "$PRODUCT_SHA"
+          done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$BACKEND_TARGETS")
+
+      - name: Verify live native release
+        id: record_native
+        if: ${{ !inputs.rehearsal && needs.plan.outputs.self_hosted_has_targets == 'true' }}
+        env:
+          TAG: ${{ needs.plan.outputs.native_tag }}
+        run: |
+          set -euo pipefail
+          node scripts/deploy/release/self-hosted.mjs verify-live
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  clients:
+    name: Continue after the suite and the backend
+    needs: [plan, suite, backend]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.has_targets == 'true' &&
+          needs.suite.result == 'success' &&
+          (needs.backend.result == 'success' || needs.plan.outputs.backend_has_targets == 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "The remaining targets can ship."
+
+  mobile-ota:
+    name: Release mobile OTA
+    needs: [plan, clients]
+    if: ${{ !cancelled() && needs.clients.result == 'success' && needs.plan.outputs.mobile_ota_has_targets == 'true' }}
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+      id-token: write
+    uses: ./.github/workflows/release-mobile-ota.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      rehearsal: ${{ inputs.rehearsal }}
+      targets: ${{ needs.plan.outputs.mobile_ota_targets }}
+    secrets: inherit
+
+  mobile-native:
+    name: Release mobile native
+    needs: [plan, clients]
+    if: ${{ !cancelled() && needs.clients.result == 'success' && needs.plan.outputs.mobile_native_has_targets == 'true' }}
+    permissions:
+      contents: read
+      deployments: write
+      id-token: write
+    uses: ./.github/workflows/release-mobile-native.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      rehearsal: ${{ inputs.rehearsal }}
+      targets: ${{ needs.plan.outputs.mobile_native_targets }}
+      skip_ios_tests: ${{ !inputs.rehearsal && needs.plan.outputs.skip_ios_tests == 'true' }}
+      skip_android_tests: ${{ !inputs.rehearsal && needs.plan.outputs.skip_android_tests == 'true' }}
+    secrets: inherit
+
+  extension:
+    name: Release Chrome extension
+    needs: [plan, clients]
+    if: ${{ !cancelled() && needs.clients.result == 'success' && needs.plan.outputs.extension_has_targets == 'true' }}
+    permissions:
+      actions: write
+      contents: read
+      deployments: write
+      id-token: write
+      pull-requests: read
+    uses: ./.github/workflows/release-extension.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      rehearsal: ${{ inputs.rehearsal }}
+      targets: ${{ needs.plan.outputs.extension_targets }}
+    secrets: inherit
+
+  obsidian:
+    name: Release Obsidian plugin
+    needs: [plan, clients]
+    if: ${{ !cancelled() && needs.clients.result == 'success' && needs.plan.outputs.obsidian_has_targets == 'true' }}
+    permissions:
+      contents: read
+      deployments: write
+      id-token: write
+    uses: ./.github/workflows/release-obsidian.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      rehearsal: ${{ inputs.rehearsal }}
+      targets: ${{ needs.plan.outputs.obsidian_targets }}
+    secrets: inherit
+
+  sdk:
+    name: Release SDK
+    needs: [plan, clients]
+    if: ${{ !cancelled() && needs.clients.result == 'success' && needs.plan.outputs.sdk_has_targets == 'true' }}
+    permissions:
+      contents: read
+      deployments: write
+      id-token: write
+    uses: ./.github/workflows/release-sdk.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      rehearsal: ${{ inputs.rehearsal }}
+      targets: ${{ needs.plan.outputs.sdk_targets }}
+    secrets: inherit
+
+  agent-plugins:
+    name: Release agent plugins
+    needs: [plan, clients]
+    if: ${{ !cancelled() && needs.clients.result == 'success' && needs.plan.outputs.agent_plugins_has_targets == 'true' }}
+    permissions:
+      contents: read
+      deployments: write
+      id-token: write
+    uses: ./.github/workflows/release-agent-plugins.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      rehearsal: ${{ inputs.rehearsal }}
+      targets: ${{ needs.plan.outputs.agent_plugins_targets }}
+    secrets: inherit

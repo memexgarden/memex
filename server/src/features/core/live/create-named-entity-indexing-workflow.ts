@@ -1,0 +1,69 @@
+import { ContentBodiesLogic } from "~/features/content-bodies/logic/content-bodies-logic";
+import { NamedEntitiesLogic } from "~/features/named-entities/logic/named-entities-logic";
+import { NamedEntityIndexingLogic } from "~/features/named-entities/logic/named-entity-indexing-logic";
+import { JevEvaluationLogic } from "~/features/typesafe/logic/jev-evaluation-logic";
+import type { BackendLogicProps } from "../handlers/types";
+import { getContentProcessingBillingContext } from "../utils/content-processing-billing-context";
+import {
+  getPositiveIntegerEnvValue,
+  isVerboseBatchLoggingEnabled,
+  isVitestRuntime,
+} from "../utils/workflow-env-helpers";
+
+export function createNamedEntityIndexingWorkflow(
+  deps: BackendLogicProps<
+    | "namedEntities"
+    | "namedEntitiesIndexing"
+    | "namedEntitiesQdrant"
+    | "contentBodies",
+    "openRouter" | "typeSafe" | "backendSentry" | "logger"
+  >,
+  config: { extractionRequestConcurrency: number },
+): NamedEntityIndexingLogic {
+  const batchLimits = {
+    maxBatchChars: getPositiveIntegerEnvValue("NAMED_ENTITY_MAX_BATCH_CHARS"),
+    maxBatchUnits: getPositiveIntegerEnvValue("NAMED_ENTITY_MAX_BATCH_UNITS"),
+  };
+  const namedEntities = new NamedEntitiesLogic({
+    storage: {
+      namedEntities: deps.storage.namedEntities,
+      namedEntitiesQdrant: deps.storage.namedEntitiesQdrant,
+    },
+    createEvaluator: (userId) =>
+      new JevEvaluationLogic({
+        openRouter: deps.services.openRouter,
+        typeSafe: deps.services.typeSafe,
+        backendSentry: deps.services.backendSentry,
+      }).forBillingContext(
+        getContentProcessingBillingContext({
+          processingJobId: crypto.randomUUID(),
+          userId,
+        }),
+      ),
+  });
+
+  const contentBodies = new ContentBodiesLogic({
+    storage: { contentBodies: deps.storage.contentBodies },
+  });
+
+  return new NamedEntityIndexingLogic({
+    storage: {
+      namedEntitiesIndexing: deps.storage.namedEntitiesIndexing,
+    },
+    services: {
+      openRouter: deps.services.openRouter,
+      logger: deps.services.logger,
+    },
+    contentBodies,
+    batchLimits,
+    extractionRequestConcurrency: config.extractionRequestConcurrency,
+    batchLogging: {
+      isVitest: isVitestRuntime(),
+      verbose: isVerboseBatchLoggingEnabled(),
+    },
+    resolution: {
+      resolveMentions: namedEntities.resolveMentions.bind(namedEntities),
+      persistResolution: namedEntities.persistResolution.bind(namedEntities),
+    },
+  });
+}

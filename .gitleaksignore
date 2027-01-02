@@ -1,0 +1,78 @@
+# False positives of the "Secret scan" workflow, one fingerprint per finding.
+# Read the line of a finding before you add it. Never add a real secret: rotate it.
+
+# The word before a batch name in a sentence
+706adedf961f3aefa0e2e6f53d6c27d156a4566f:audit-handoff/README.md:generic-api-key:73
+# TypeScript type names
+75c5581b3bd8b7d15a425e316bcccd96eb41de6d:server/src/features/linkedIn/logic/linkedin-profile-enrichment-logic.ts:linkedin-client-secret:18
+75c5581b3bd8b7d15a425e316bcccd96eb41de6d:server/src/functions/types.ts:linkedin-client-secret:286
+# The name of a browser storage key
+b6e6f2a303dd91ee68a7d94c58bb5a855fa62c50:client/src/features/global-ui-state/storage/global-ui-storage.ts:generic-api-key:11
+# The placeholder YOUR_MEMEX_API_KEY in a curl example of a document that was later removed
+fee651ddf2b002ca2902a6c11e1511d01ba6b8ac:docs/for-agents/agentic-commerce.mdx:curl-auth-header:92
+fee651ddf2b002ca2902a6c11e1511d01ba6b8ac:docs/for-agents/agentic-commerce.mdx:curl-auth-header:116
+
+# The Prettier reformat moved these lines. Each is a false positive found before:
+# type and key names, the public key of the extension manifest, the Supabase
+# local demo anon JWT, the public Claude OAuth client ID, a model name, and
+# entity and URL keys in captured tweet and TikTok fixtures.
+4350fa12fed4bb55de0498706b49af02727ea57c:client/src/features/global-ui-state/storage/global-ui-storage.ts:generic-api-key:11
+4350fa12fed4bb55de0498706b49af02727ea57c:client/src/features/testing/fixtures/content-types/tiktok-video.json:generic-api-key:69
+4350fa12fed4bb55de0498706b49af02727ea57c:client/src/features/testing/fixtures/content-types/tiktok-video.json:generic-api-key:93
+4350fa12fed4bb55de0498706b49af02727ea57c:client/src/features/testing/fixtures/content-types/tiktok-video.json:generic-api-key:117
+4350fa12fed4bb55de0498706b49af02727ea57c:client/src/features/testing/fixtures/content-types/tiktok-video.json:generic-api-key:141
+4350fa12fed4bb55de0498706b49af02727ea57c:client/src/features/testing/fixtures/content-types/tiktok-video.json:generic-api-key:198
+4350fa12fed4bb55de0498706b49af02727ea57c:client/src/services/content-script/types.ts:twitter-api-key:54
+4350fa12fed4bb55de0498706b49af02727ea57c:client/touchpoints/extension/manifest.json:generic-api-key:6
+4350fa12fed4bb55de0498706b49af02727ea57c:client/touchpoints/web/scripts/run-prod-web-bundle.mjs:jwt:30
+4350fa12fed4bb55de0498706b49af02727ea57c:server/services/railway/provider-runtime/src/adapters/qwen-acp-adapter.ts:generic-api-key:12
+4350fa12fed4bb55de0498706b49af02727ea57c:server/services/railway/provider-runtime/src/auth/subscription-token-refresh.ts:generic-api-key:20
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/linkedIn/logic/linkedin-profile-enrichment-logic.ts:linkedin-client-secret:18
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/tiktok/testing/post-detail-7603570874620382478.json:generic-api-key:436
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/tiktok/testing/post-detail-7603570874620382478.json:generic-api-key:460
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/tiktok/testing/post-detail-7603570874620382478.json:generic-api-key:484
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/tiktok/testing/post-detail-7603570874620382478.json:generic-api-key:508
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/tiktok/testing/post-detail-7603570874620382478.json:generic-api-key:532
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/tiktok/testing/post-detail-7603570874620382478.json:generic-api-key:561
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1023
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1034
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1051
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1062
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1090
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1101
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1118
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1128
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1139
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1149
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1159
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1169
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1179
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1190
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1207
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1219
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/features/twitter/testing/preview-seeds/oli_tools/tweet-2031064028278304778.json:generic-api-key:1236
+4350fa12fed4bb55de0498706b49af02727ea57c:server/src/functions/types.ts:linkedin-client-secret:694
+
+# Invented OpenRouter keys in unit tests of the settings. A real key has 64
+# characters after `sk-or-v1-`, and these have 11 and 16 in plain order.
+027cddfeffec1cdb519f6cf480f5db845562b51e:client/src/features/users/utils/settings-storage.unit.test.ts:generic-api-key:18
+78b5059881aac6459b9d6603cf777c2756b525ce:client/src/features/settings/ui/settings-global-plugin-writes.unit.test.ts:generic-api-key:88
+78b5059881aac6459b9d6603cf777c2756b525ce:client/src/features/settings/ui/settings-global-plugin-writes.unit.test.ts:generic-api-key:116
+
+# The name of a browser storage key in a test
+c7684d06b11b0e4f19321106281ccf803742bc52:client/src/features/global-ui-state/ui/global-ui-annotation-save.unit.test.ts:generic-api-key:110
+1aaac0ed834870d24318c36ba4efb78c799cf719:client/src/features/global-ui-state/ui/note-edit-account-change.unit.test.ts:generic-api-key:16
+
+# An invented refresh token in a unit test: base64 of the words "session" and "signature"
+2b7bfc62c541eddbe23acb92c73246e86374c37c:client/src/features/auth/services/session-lock-limit.unit.test.ts:generic-api-key:15
+
+# The public key of memex.garden, which each hosted client sends. It moved from api-url.ts
+a174b7562446131531bf55b73f3c7ebd6e07225a:common/src/features/core/utils/hosted-publishable-key.ts:generic-api-key:2
+
+# The project token of Memex at PostHog, which each page that sends usage data shows. It gives no access to the data
+21e185dc1bafa17a1bd1716fcd878886a4561044:common/src/features/product-analytics/types.ts:generic-api-key:7
+
+# The browser storage name for unsaved notes in three draft recovery tests
+2c47f49b97ae51e04d8a3edcfb4674536cb2b3ea:client/src/features/global-ui-state/ui/note-save-draft-ambiguous.unit.test.ts:generic-api-key:21
+eff88d2a2d0d31b027fbb93446734e6057b2e028:client/src/features/global-ui-state/ui/note-save-draft.unit.test.ts:generic-api-key:22
+a3284af404994f3d36eb6f0f1a88cd0e287ff377:client/src/features/global-ui-state/ui/note-save-draft-identity.unit.test.ts:generic-api-key:20

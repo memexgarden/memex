@@ -1,0 +1,307 @@
+// Stage 1 of the mobile page helper, the script the app injects into every
+// third-party page of the in-app browser. It holds no session, no backend
+// address and no database client: the sidebar view (a Memex page in its own
+// WebView) runs the background modules, and the app relays RPC between the
+// two. This stage opens the relay, paints the phone page chrome and loads
+// the page tools stage (`drawer.tsx`): highlights, the selection tooltip and
+// the site tools. Keep this entry free of the global UI logic, the sidebar
+// and Sentry: everything it imports ships in the stage every page loads.
+// oxlint-disable-next-line import/no-unassigned-import -- side-effect-only Trusted Types policy prelude that must run before React loads
+import "./trusted-types-prelude";
+import { Effect } from "effect";
+import * as ReactDOMClient from "react-dom/client";
+import { runBoundaryEffect } from "@app/common/features/core/utils/boundary-effect";
+import { createMount } from "@/features/in-page-ui/ui/shadow-dom-mount";
+import { createPublicFrontendApp } from "@/features/core/live/create-public-frontend-app";
+import { ActionSheetPortalContext } from "@/features/core/ui/components/responsive-menu/surface";
+import {
+  MobileBottomSheetPortal,
+  type MobileBottomSheetPortalProps,
+} from "@/features/mobile-bottom-sheet/ui";
+import { OverlayEnvironmentProvider } from "@/features/core/ui/components/overlay/context";
+import { FrontendAppProvider } from "@/features/core/ui/frontend-app-context";
+import { CallbackErrorHandlingService } from "@/features/error-handling/services/callback-error-handling-service";
+import { ConsoleLoggerService } from "@app/common/features/core/services/console-logger-service";
+import { DiagnosticLoggerService } from "@/features/error-handling/services/diagnostic-logger-service";
+import { installMobilePageHelperHost } from "../page-helper/bridge";
+import type {
+  MobilePageHelperChromeState,
+  MobilePageHelperSidebarOpener,
+} from "@/features/in-page-ui/ui/page-helper/types";
+import { MobileNativeRpcTransport } from "@/features/mobile-browser/utils/mobile-native-rpc-transport";
+import {
+  MOBILE_PAGE_HELPER_OPEN_SIDEBAR_MESSAGE_TYPE,
+  type MobilePageHelperOpenSidebarMessage,
+} from "@app/common/features/mobile-browser/utils/page-bridge-protocol";
+import {
+  MOBILE_CONTENT_SCRIPT_BRIDGE_ERROR_MESSAGE_TYPE,
+  MOBILE_CONTENT_SCRIPT_BRIDGE_READY_MESSAGE_TYPE,
+  MOBILE_CONTENT_SCRIPT_UI_READY_MESSAGE_TYPE,
+} from "@/features/mobile-browser/ui/mobile-browser-messages";
+import { getNativeHostEnvironment } from "@/features/core/utils/host-environment";
+import { createAppRuntimeConfig } from "@/features/core/live/create-app-runtime-config";
+import {
+  applyUIThemeToDocument,
+  getStoredUIThemeSync,
+  resolveUIThemePreference,
+  subscribeToSystemUIThemeChange,
+} from "@/features/ui-theme/utils/ui-theme-bootstrap";
+import {
+  configureSidebarChunkLoader,
+  releaseSidebarChunkRegistry,
+} from "./chunk-loader";
+import { SidebarRuntimeCoreShell } from "./core-shell";
+import { loadPageTools } from "./load-page-tools";
+import type { MobileCoreChromeStateSource } from "@/features/in-page-ui/ui/phone-shell/mobile-in-page-ui-logic";
+import {
+  getErrorMessage,
+  mobileBarsContainerCss,
+  mobileMountCss,
+  postErrorReport,
+  postMobileBridgeMessage,
+  runSidebarRuntimeEntry,
+  SIDEBAR_RUNTIME_TAB_ID,
+  waitForDocumentBody,
+  type MobileRuntimeGlobal,
+} from "./runtime-globals";
+import type { SidebarRuntimeStage1Handoff } from "./stage-handoff";
+
+const CORE_HOST_ELEMENT_ID = "memex-sidebar-runtime-core-host";
+const CORE_CONTAINER_ELEMENT_ID = "memex-sidebar-runtime-core-container";
+
+async function bootSidebarRuntimeCoreOnce(
+  global: MobileRuntimeGlobal,
+): Promise<void> {
+  const cleanups: (() => void | Promise<void>)[] = [];
+  let cleanupPromise: Promise<void> | undefined;
+  const closeEffect = Effect.gen(function* () {
+    // A step can ask for the cleanup again, so none runs before it is stored.
+    yield* Effect.promise(() => Promise.resolve());
+    delete global.__memexSidebarRuntimeStage1;
+    const errors: unknown[] = [];
+    for (const dispose of cleanups.toReversed()) {
+      yield* Effect.tryPromise({
+        try: async () => dispose(),
+        catch: (error) => error,
+      }).pipe(
+        Effect.catch((error) => Effect.sync(() => void errors.push(error))),
+      );
+    }
+    global.__memexSidebarRuntimeMounted = false;
+    delete global.__memexSidebarRuntimeMountedVersion;
+    delete global.__memexSidebarRuntimeClosing;
+    delete global["__memex_cleanup"];
+    if (errors.length > 0) {
+      yield* Effect.fail(
+        new AggregateError(errors, "Failed to clean up the mobile page helper"),
+      );
+    }
+  });
+  const cleanup = () => {
+    if (cleanupPromise) return cleanupPromise;
+    // A core script that starts during the cleanup brings its own registry.
+    releaseSidebarChunkRegistry();
+    cleanupPromise = runBoundaryEffect(closeEffect);
+    global.__memexSidebarRuntimeClosing = cleanupPromise;
+    return cleanupPromise;
+  };
+
+  try {
+    await mountSidebarRuntimeCore({ global, cleanups, cleanup });
+  } catch (error) {
+    try {
+      await cleanup();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Failed to start and clean up the mobile page helper",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
+function renderReaderSheet(props: MobileBottomSheetPortalProps) {
+  return <MobileBottomSheetPortal {...props} />;
+}
+
+async function mountSidebarRuntimeCore(params: {
+  global: MobileRuntimeGlobal;
+  cleanups: (() => void | Promise<void>)[];
+  cleanup: () => Promise<void>;
+}): Promise<void> {
+  const { global, cleanups, cleanup } = params;
+  global.__vite_plugin_react_preamble_installed__ = true;
+  const runtimeVersion = global.__memexSidebarRuntimeConfig?.runtimeVersion;
+  // This script's chunks run in the registry its prelude installed; from
+  // here on the registry asks the app for the page tools' chunks.
+  const chunkRegistry = configureSidebarChunkLoader({
+    runtimeVersion,
+    postMessage: postMobileBridgeMessage,
+  });
+  cleanups.push(() => chunkRegistry.reset());
+  const errorHandling = new CallbackErrorHandlingService({
+    report: postErrorReport,
+  });
+  const transport = new MobileNativeRpcTransport(window, {
+    defaultContext: { callingTabId: SIDEBAR_RUNTIME_TAB_ID },
+  });
+  cleanups.push(() => transport.destroy());
+  const sidebar: MobilePageHelperSidebarOpener = {
+    openSidebar: (action, selectorId, triggerViewportY, searchMode) => {
+      const message: MobilePageHelperOpenSidebarMessage = {
+        type: MOBILE_PAGE_HELPER_OPEN_SIDEBAR_MESSAGE_TYPE,
+        action,
+        ...(selectorId ? { selectorId } : {}),
+        ...(searchMode ? { searchMode } : {}),
+        triggerViewportY,
+      };
+      postMobileBridgeMessage(message);
+    },
+  };
+  let chromeState: MobilePageHelperChromeState = {};
+  const chromeStateListeners = new Set<
+    (state: MobilePageHelperChromeState) => void
+  >();
+  const chromeStateSource: MobileCoreChromeStateSource = {
+    getSnapshot: () => chromeState,
+    subscribe: (listener) => {
+      chromeStateListeners.add(listener);
+      return () => {
+        chromeStateListeners.delete(listener);
+      };
+    },
+  };
+  // The sidebar view can push state and ask for page content from now on.
+  const pageHelperHost = installMobilePageHelperHost({
+    transport,
+    sidebar,
+    reportError: (error, context) =>
+      errorHandling.captureError(error, {
+        context,
+        errorClass: "yellow",
+      }),
+    onChromeStateUpdate: (update) => {
+      chromeState = { ...chromeState, ...update };
+      for (const listener of chromeStateListeners) {
+        listener(update);
+      }
+    },
+  });
+  cleanups.push(() => pageHelperHost.cleanup());
+  postMobileBridgeMessage({
+    type: MOBILE_CONTENT_SCRIPT_BRIDGE_READY_MESSAGE_TYPE,
+  });
+  await runBoundaryEffect(waitForDocumentBody);
+
+  const mount = createMount({
+    hostElementId: CORE_HOST_ELEMENT_ID,
+    containerElementId: CORE_CONTAINER_ELEMENT_ID,
+    hostElementCss: mobileMountCss,
+    containerElementCss: mobileBarsContainerCss,
+  });
+  cleanups.push(mount.remove);
+  const applyTheme = () =>
+    applyUIThemeToDocument(resolveUIThemePreference(getStoredUIThemeSync()), {
+      target: mount.shadow,
+    });
+  applyTheme();
+  cleanups.push(subscribeToSystemUIThemeChange(applyTheme));
+
+  // `useLogic` reads the logger from the frontend app. The chrome talks to
+  // no background module, so the app here has none.
+  const frontendApp = createPublicFrontendApp({
+    runtimeConfig: createAppRuntimeConfig(),
+    logger: new DiagnosticLoggerService({
+      consoleLogger: new ConsoleLoggerService({ minLevel: "debug" }),
+      captureError: errorHandling.captureError,
+      captureMessage: errorHandling.captureMessage,
+    }),
+  });
+  cleanups.push(() => frontendApp.dispose());
+  const root = ReactDOMClient.createRoot(mount.container);
+  cleanups.push(() => root.unmount());
+  const handoff: SidebarRuntimeStage1Handoff = {
+    transport,
+    errorHandling,
+    pageHelperHost,
+    sidebar,
+    shadowMount: { host: mount.host, shadow: mount.shadow },
+    runtimeVersion,
+    pageToolsStatus: "idle",
+    pageTools: null,
+    handleUrlChanged: (url: string) => {
+      handoff.pageTools?.globalLogic.events.emitDetached({
+        type: "page_urlChanged",
+        url,
+      });
+    },
+    cleanup,
+  };
+  cleanups.push(() => handoff.pageTools?.cleanup());
+  global.__memexSidebarRuntimeStage1 = handoff;
+
+  // A phone gets the page chrome. Tablet and desktop show the sidebar view
+  // next to the page, so the page needs none.
+  if (getNativeHostEnvironment(window)?.deviceType === "phone") {
+    root.render(
+      <FrontendAppProvider app={frontendApp.app}>
+        <OverlayEnvironmentProvider anchor={mount.container}>
+          <ActionSheetPortalContext.Provider value={renderReaderSheet}>
+            <SidebarRuntimeCoreShell
+              portalContainer={mount.container}
+              chromeStateSource={chromeStateSource}
+              sidebar={sidebar}
+              canSearchLibrary={
+                global.__memexSidebarRuntimeConfig?.supportsLibrarySearch ===
+                true
+              }
+            />
+          </ActionSheetPortalContext.Provider>
+        </OverlayEnvironmentProvider>
+      </FrontendAppProvider>,
+    );
+  }
+  global.__memexSidebarRuntimeMounted = true;
+  global.__memexSidebarRuntimeMountedVersion = runtimeVersion;
+  global["__memex_cleanup"] = handoff.cleanup;
+  const handlePageHide = () => {
+    void cleanup().catch((error) => {
+      errorHandling.captureError(error, {
+        context: "mobile-page-helper:cleanup",
+        errorClass: "red",
+      });
+    });
+  };
+  window.addEventListener("pagehide", handlePageHide, { once: true });
+  cleanups.push(() => window.removeEventListener("pagehide", handlePageHide));
+  // Effect-free equivalent of a "UI ready" frame: the chrome is painted on
+  // the next frame. The page tools load after it, in a task of their own.
+  const readyFrame = window.requestAnimationFrame(() => {
+    postMobileBridgeMessage({
+      type: MOBILE_CONTENT_SCRIPT_UI_READY_MESSAGE_TYPE,
+    });
+    window.setTimeout(() => {
+      if (global.__memexSidebarRuntimeStage1 === handoff) {
+        loadPageTools(global, handoff);
+      }
+    }, 0);
+  });
+  cleanups.push(() => window.cancelAnimationFrame(readyFrame));
+}
+
+/**
+ * Runs each time the app injects the core script. The registry evaluates this
+ * module once, so a second injection reaches the running page helper here.
+ */
+export function main(): void {
+  void runBoundaryEffect(
+    runSidebarRuntimeEntry(bootSidebarRuntimeCoreOnce),
+  ).catch((error) => {
+    postMobileBridgeMessage({
+      type: MOBILE_CONTENT_SCRIPT_BRIDGE_ERROR_MESSAGE_TYPE,
+      error: getErrorMessage(error),
+    });
+  });
+}

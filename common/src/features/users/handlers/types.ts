@@ -1,0 +1,103 @@
+import type { UserProfileSocialLinks, UserSettings } from "../types";
+
+export interface GetUserProfilesByIdsInput {
+  userIds: string[];
+}
+
+interface UserProfileDisplayFields {
+  name: string | null;
+  memexHandle: string | null;
+}
+
+interface UserProfileEditableFields extends UserProfileDisplayFields {
+  bio: string | null;
+  memexHandle: string | null;
+  socialLinks: UserProfileSocialLinks;
+}
+
+export interface GetUserProfilesByIdsOutput {
+  profilesByUserId: Record<string, PublicUserProfile>;
+}
+
+export interface GetCurrentUserSettingsInput {}
+
+export interface GetCurrentUserSettingsOutput {
+  settings: UserSettings;
+}
+
+export interface UpdateUserProfileInput {
+  displayName?: string | null;
+  bio?: string | null;
+  memexHandle?: string | null;
+  socialLinks?: Partial<UserProfileSocialLinks> | null;
+}
+
+export interface UpdateUserProfileOutput {
+  profile: UserProfileEditableFields;
+}
+
+/** `sync-x-profile`: the account has no linked X profile yet. */
+export const X_PROFILE_NOT_LINKED_ERROR_CODE = "X_PROFILE_NOT_LINKED";
+
+export interface SyncXProfileInput {
+  providerToken?: string | null;
+  /**
+   * Settings sends it: own X keys that do not work then fail the sync. X
+   * sign-in leaves it out and keeps a partial profile. Older servers ignore it.
+   */
+  requireWorkingOwnKeys?: boolean;
+}
+
+export interface SyncXProfileOutput {
+  profile: {
+    bio: string | null;
+    twitterHandle: string | null;
+    profileImageUrl: string | null;
+    profileBannerUrl?: string | null;
+  };
+}
+
+export interface UnlinkXProfileInput {}
+
+export interface UnlinkXProfileOutput {
+  unlinkedIdentityIds: string[];
+}
+
+export interface PublicUserProfile {
+  userId: string;
+  name: string | null;
+  bio: string | null;
+  color?: string;
+  socials: {
+    memex: string | null;
+    x_com: string | null;
+    website: string | null;
+    facebook: string | null;
+    reddit: string | null;
+    tiktok: string | null;
+    instagram: string | null;
+    substack: string | null;
+    youtube?: string | null;
+    other: string[];
+  };
+}
+
+export interface UploadUserAvatarInput {
+  bytesBase64: string;
+  mimeType: string;
+}
+
+export interface UploadUserAvatarOutput {
+  path: string;
+  mimeType: string;
+}
+
+export interface UploadUserBannerInput {
+  bytesBase64: string;
+  mimeType: string;
+}
+
+export interface UploadUserBannerOutput {
+  path: string;
+  mimeType: string;
+}

@@ -1,0 +1,447 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -n "${MEMEX_INSTALL_DIR:-}" ]; then
+    install_dir=$MEMEX_INSTALL_DIR
+elif [ -f "$root/server/launcher/cli.mjs" ]; then
+    install_dir=$root
+elif [ -f "$root/../../../server/launcher/cli.mjs" ]; then
+    install_dir=$(CDPATH='' cd -- "$root/../../.." && pwd)
+else
+    install_dir=/opt/memex/current
+fi
+
+is_permission_denied() {
+    target=$1
+    mode=${2:-r}
+    if [ -e "$target" ]; then
+        if [ "$mode" = "w" ]; then
+            [ ! -w "$target" ]
+        else
+            [ ! -r "$target" ]
+        fi
+        return $?
+    fi
+    probe=$(dirname -- "$target")
+    while [ "$probe" != "/" ] && [ "$probe" != "." ] && [ ! -e "$probe" ]; do
+        probe=$(dirname -- "$probe")
+    done
+    if [ -d "$probe" ]; then
+        if [ "$mode" = "w" ]; then
+            [ ! -x "$probe" ] || [ ! -w "$probe" ]
+        else
+            [ ! -x "$probe" ]
+        fi
+        return $?
+    fi
+    return 1
+}
+
+memex_home=${MEMEX_HOME:-${MEMEX_LAUNCHER_HOME:-/var/lib/memex}}
+env_file=${MEMEX_ENV_FILE:-/etc/memex/memex.env}
+if [ ! -f "$env_file" ] && ! is_permission_denied "$env_file" r && [ -f "$root/.env" ]; then
+    env_file="$root/.env"
+fi
+
+launcher_cli="$install_dir/server/launcher/cli.mjs"
+ops_runner="$install_dir/client/touchpoints/self-hosting/ops/runner.mjs"
+if [ ! -f "$ops_runner" ] && [ -f "$install_dir/ops/runner.mjs" ]; then
+    ops_runner="$install_dir/ops/runner.mjs"
+fi
+
+# memex is not on PATH, so messages repeat the path that the person ran.
+invocation=$0
+for argument in "$@"; do
+    case "$argument" in
+        '' | *[!A-Za-z0-9_./:=@%+,-]*)
+            argument="'$(printf '%s' "$argument" | sed "s/'/'\\\\''/g")'"
+            ;;
+    esac
+    invocation="$invocation $argument"
+done
+command_name=${1:-status}
+shift || true
+
+require_access() {
+    target=$1
+    mode=${2:-r}
+    if is_permission_denied "$target" "$mode"; then
+        printf 'Permission denied accessing %s. Run with sudo: sudo %s\n' "$target" "$invocation" >&2
+        exit 1
+    fi
+}
+
+node_major() {
+    "$1" -p "process.versions.node.split('.')[0]" 2>/dev/null || printf '0'
+}
+
+find_node24() {
+    if [ -n "${MEMEX_NODE_BIN:-}" ] && [ -x "$MEMEX_NODE_BIN" ] && [ "$(node_major "$MEMEX_NODE_BIN")" -ge 24 ]; then
+        printf '%s' "$MEMEX_NODE_BIN"
+        return 0
+    fi
+    if command -v node >/dev/null 2>&1; then
+        found=$(command -v node)
+        if [ "$(node_major "$found")" -ge 24 ]; then
+            printf '%s' "$found"
+            return 0
+        fi
+    fi
+    for candidate in /opt/homebrew/opt/node@24/bin/node /usr/local/opt/node@24/bin/node /usr/bin/node; do
+        if [ -x "$candidate" ] && [ "$(node_major "$candidate")" -ge 24 ]; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    echo "Node.js 24 or later is required." >&2
+    exit 1
+}
+
+node_bin=$(find_node24)
+
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        "$@"
+    fi
+}
+
+use_systemd() {
+    [ "$(uname -s)" = "Linux" ] && command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files memex.target >/dev/null 2>&1
+}
+
+run_launcher() {
+    "$node_bin" "$launcher_cli" "$@" \
+        --mode self-hosted \
+        --home "$memex_home" \
+        --repo-root "$install_dir" \
+        ${env_file:+--env-file "$env_file"}
+}
+
+systemd_status() {
+    unit_files=$(systemctl list-unit-files 'memex-*.service' 'memex-*.socket' 'memex-*.timer' --no-legend --no-pager 2>/dev/null | awk '$1 != "memex-admin@.service" {print $1}' | sort -u)
+    # shellcheck disable=SC2086
+    unit_states=$(systemctl show --property=Id,ActiveState,SubState,MainPID --no-pager memex.target $unit_files) || {
+        echo "systemd did not report the state of the Memex services." >&2
+        return 1
+    }
+    printf '%s\n' "$unit_states" | awk -v program="$0" '
+    function finish() {
+        if (id == "") return
+        if (id == "memex.target") {
+            target_active = active
+            target_sub = substate
+        } else if (id == "memex-pgbackrest.timer") {
+            timer_active = active
+            timer_sub = substate
+        } else if (id ~ /^memex-.*-proxy\.service$/) {
+            name = id
+            sub(/^memex-/, "", name)
+            sub(/-proxy\.service$/, "", name)
+            proxy_active[name] = active
+            proxy_sub[name] = substate
+        } else if (id ~ /^memex-.*\.service$/) {
+            name = id
+            sub(/^memex-/, "", name)
+            sub(/\.service$/, "", name)
+            if (!(name in seen)) {
+                seen[name] = 1
+                order[++count] = name
+            }
+            svc_active[name] = active
+            svc_sub[name] = substate
+            svc_pid[name] = pid
+        } else if (id ~ /^memex-.*\.socket$/) {
+            name = id
+            sub(/^memex-/, "", name)
+            sub(/\.socket$/, "", name)
+            if (!(name in seen)) {
+                seen[name] = 1
+                order[++count] = name
+            }
+            sock_active[name] = active
+            sock_sub[name] = substate
+        }
+        id = ""; active = ""; substate = ""; pid = ""
+    }
+    /^Id=/ { finish(); id = substr($0, 4); next }
+    /^ActiveState=/ { active = substr($0, 13); next }
+    /^SubState=/ { substate = substr($0, 10); next }
+    /^MainPID=/ { pid = substr($0, 9); next }
+    /^$/ { finish(); next }
+    END {
+        finish()
+        if (target_active != "") {
+            target_detail = (target_sub != "" && target_sub != target_active) ? target_active "/" target_sub : target_active
+            printf "Target: memex.target (%s)\n", target_detail
+        }
+        printf "%-22s %-10s %-8s %s\n", "SERVICE", "STATE", "PID", "UNIT"
+        for (i = 1; i <= count; i++) {
+            name = order[i]
+            a = svc_active[name]
+            s = svc_sub[name]
+            p = svc_pid[name]
+            pa = proxy_active[name]
+            sa = sock_active[name]
+            ss = sock_sub[name]
+            pid_out = (p != "" && p != "0") ? p : "-"
+            state = "stopped"
+            detail = "memex-" name ".service (" (a != "" ? a : "inactive") (s != "" ? "/" s : "") ")"
+
+            if (name == "prepare") {
+                if (a == "failed") state = "failed"
+                else if (a == "active") state = (s == "exited" ? "complete" : "running")
+                else if (a == "activating") state = "starting"
+                else if (a == "deactivating") state = "stopping"
+                else state = "stopped"
+            } else if (name == "pgbackrest") {
+                if (a == "failed") state = "failed"
+                else if (a == "active" || a == "activating") state = "running"
+                else if (timer_active == "failed") {
+                    state = "failed"
+                    detail = "memex-pgbackrest.timer (" timer_active (timer_sub != "" ? "/" timer_sub : "") ")"
+                } else if (timer_active == "active") {
+                    state = "scheduled"
+                    detail = "memex-pgbackrest.timer (" timer_active (timer_sub != "" ? "/" timer_sub : "") ")"
+                } else {
+                    state = "stopped"
+                }
+            } else {
+                if (a == "failed" || pa == "failed" || sa == "failed") {
+                    state = "failed"
+                    if (a != "failed" && pa == "failed") {
+                        detail = "memex-" name "-proxy.service (" pa (proxy_sub[name] != "" ? "/" proxy_sub[name] : "") ")"
+                    } else if (a != "failed" && sa == "failed") {
+                        detail = "memex-" name ".socket (" sa (ss != "" ? "/" ss : "") ")"
+                    }
+                } else if (a == "active") {
+                    state = "running"
+                } else if (a == "activating" || pa == "activating") {
+                    state = "starting"
+                } else if (a == "deactivating" || pa == "deactivating") {
+                    state = "stopping"
+                } else if (sa == "active" && (ss == "listening" || ss == "running")) {
+                    state = "asleep"
+                    pid_out = "-"
+                    detail = "memex-" name ".socket (" ss "; wakes on request)"
+                } else {
+                    state = "stopped"
+                }
+            }
+            printf "%-22s %-10s %-8s %s\n", name, state, pid_out, detail
+        }
+        printf "\nLogs are in the systemd journal. Read them with: %s logs <service>\n", program
+    }
+    '
+}
+
+show_status() {
+    if use_systemd; then
+        systemd_status
+    else
+        require_access "$env_file" r
+        run_launcher status
+    fi
+}
+
+run_ops() {
+    MEMEX_INSTALL_DIR="$install_dir" \
+    MEMEX_INSTALL_ROOT="$install_dir" \
+    MEMEX_HOME="$memex_home" \
+    MEMEX_LAUNCHER_HOME="$memex_home" \
+    MEMEX_STATE_ROOT="$memex_home/state" \
+    MEMEX_ENV_FILE="$env_file" \
+    MEMEX_NODE_BIN="$node_bin" \
+        "$node_bin" "$ops_runner" "$@"
+}
+
+redact() {
+    "$node_bin" "$(dirname "$ops_runner")/redact-logs.mjs"
+}
+
+read_public_origin() {
+    if [ -f "$env_file" ] && [ -r "$env_file" ]; then
+        sed -n 's/^MEMEX_PUBLIC_ORIGIN=//p' "$env_file" | tr -d '"' | tail -1
+    fi
+}
+
+case "$command_name" in
+    start)
+        if use_systemd; then
+            as_root systemctl start memex.target
+        else
+            run_launcher start all
+        fi
+        ;;
+    stop)
+        if use_systemd; then
+            as_root systemctl stop memex.target
+        else
+            run_launcher stop all
+        fi
+        ;;
+    restart)
+        if use_systemd; then
+            as_root systemctl restart memex.target
+        else
+            run_launcher stop all
+            run_launcher start all
+        fi
+        ;;
+    status)
+        show_status
+        ;;
+    logs)
+        service_name=${1:-core}
+        lines=${MEMEX_LOG_LINES:-300}
+        if use_systemd; then
+            [ "$service_name" != server ] || service_name=core
+            journalctl -u "memex-${service_name}.service" -n "$lines" --no-pager | redact
+        else
+            run_launcher logs "$service_name" --lines "$lines" | redact
+        fi
+        ;;
+    update)
+        if use_systemd; then
+            [ "$#" -le 1 ] || { echo "Usage: memex update [release-manifest.json]" >&2; exit 64; }
+            service_user=$(systemctl show --property=User --value memex-core.service)
+            [ -n "$service_user" ] && [ "$service_user" != root ] || { echo "Missing Memex service user" >&2; exit 1; }
+            if [ "$#" = 1 ]; then
+                exec < "$1"
+                set -- -
+            fi
+            as_root runuser -u "$service_user" -- env \
+                MEMEX_INSTALL_DIR="$install_dir" MEMEX_HOME="$memex_home" \
+                MEMEX_STATE_ROOT="$memex_home/state" MEMEX_ENV_FILE="$env_file" \
+                "$node_bin" "$ops_runner" admin-update "$@"
+        else
+            run_ops update "$@"
+        fi
+        ;;
+    backup)
+        require_access "$env_file" r
+        require_access "$memex_home/state" w
+        run_ops backup "$@"
+        ;;
+    backups)
+        require_access "$memex_home/state/backups" r
+        find "$memex_home/state/backups" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null | sort -r || true
+        ;;
+    restore)
+        backup_id=${1:-}
+        [ -n "$backup_id" ] || {
+            echo "Usage: memex restore <backup-id> [--writers-stopped]" >&2
+            exit 64
+        }
+        require_access "$env_file" r
+        require_access "$memex_home/state" w
+        printf 'Type the backup ID to confirm destructive restore (%s): ' "$backup_id"
+        read -r confirmation
+        [ "$confirmation" = "$backup_id" ] || {
+            echo "Restore cancelled" >&2
+            exit 1
+        }
+        shift
+        run_ops restore "$backup_id" "$@"
+        ;;
+    ready)
+        public_origin=$(read_public_origin)
+        if [ -n "$public_origin" ]; then
+            curl -fsS "$public_origin/readyz"
+        elif is_permission_denied "$env_file" r; then
+            echo "Checking only the server on this machine: the public address needs sudo to read." >&2
+            curl -fsS "http://127.0.0.1:${MEMEX_SERVER_PORT:-3210}/readyz"
+        else
+            echo "MEMEX_PUBLIC_ORIGIN is not configured in $env_file" >&2
+            exit 1
+        fi
+        ;;
+    set-domain)
+        [ "$#" -eq 1 ] && [ -n "$1" ] || {
+            echo "Usage: memex set-domain memex.example.com" >&2
+            exit 64
+        }
+        require_access "$env_file" r
+        require_access "$env_file" w
+        [ -f "$env_file" ] || {
+            echo "Cannot access $env_file. Run as the Memex administrator." >&2
+            exit 1
+        }
+        set -- "$node_bin" "$install_dir/client/touchpoints/self-hosting/setup/configure.mjs" \
+            --env-path "$env_file" --set-domain "$1"
+        # The service owns the configuration directory. Never follow links
+        # inside it with root privileges.
+        if [ "$(uname -s)" = "Linux" ] && [ "$(id -u)" -eq 0 ]; then
+            owner=$(stat -c %U "$(dirname "$env_file")")
+            runuser -u "$owner" -- "$@"
+        else
+            "$@"
+        fi
+        ;;
+    setup)
+        require_access "$env_file" r
+        public_origin=$(read_public_origin)
+        [ -n "$public_origin" ] || {
+            echo "MEMEX_PUBLIC_ORIGIN is not configured in $env_file" >&2
+            exit 1
+        }
+        setup_token=$(sed -n 's/^MEMEX_SETUP_TOKEN=//p' "$env_file" | tr -d '"' | tail -1)
+        if [ -n "$setup_token" ]; then
+            printf '%s/api/setup/start?token=%s\n' "$public_origin" "$setup_token"
+            exit 0
+        fi
+        url="$public_origin/get-started"
+        case "$(uname -s)" in
+            Darwin) open "$url" ;;
+            *) printf '%s\n' "$url" ;;
+        esac
+        ;;
+    diagnostics)
+        case "${1:-}" in
+            -h|--help)
+                echo "Usage: memex diagnostics [output.tar.gz]"
+                echo "Save a support archive with service status, logs and redacted configuration."
+                exit 0
+                ;;
+        esac
+        umask 077
+        destination=${1:-"$memex_home/memex-support-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"}
+        require_access "$env_file" r
+        require_access "$memex_home/state" r
+        require_access "$destination" w
+        temporary=$(mktemp -d)
+        trap 'rm -rf "$temporary"' EXIT INT TERM
+        show_status >"$temporary/services.txt" 2>&1 || true
+        if use_systemd; then
+            journalctl -u 'memex-*' -n 500 --no-pager 2>&1 | redact >"$temporary/logs.txt" || true
+        else
+            for log_file in "$memex_home/state/logs/"*.log; do
+                [ -f "$log_file" ] || continue
+                printf '=== %s ===\n' "$(basename "$log_file")" >>"$temporary/logs.txt"
+                tail -n 200 "$log_file" 2>&1 | redact >>"$temporary/logs.txt" || true
+            done
+        fi
+        if [ -f "$env_file" ]; then
+            redact <"$env_file" >"$temporary/config-redacted.env"
+        fi
+        public_origin=$(read_public_origin)
+        if [ -n "$public_origin" ]; then
+            curl -fsS "$public_origin/readyz" >"$temporary/readiness.json" 2>/dev/null || true
+        fi
+        for record in migration-status backup-cleanup-failure last-backup last-update; do
+            record_file="$memex_home/state/$record.json"
+            [ -f "$record_file" ] || continue
+            redact <"$record_file" >"$temporary/$record.json" || true
+        done
+        tar -czf "$destination" -C "$temporary" .
+        printf 'Support bundle: %s\n' "$destination"
+        ;;
+    *)
+        echo "Usage: memex {start|stop|restart|status|logs|update|backup|backups|restore|ready|setup|set-domain|diagnostics}" >&2
+        exit 64
+        ;;
+esac

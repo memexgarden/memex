@@ -1,0 +1,289 @@
+import { ScrollArea } from "@/features/core/ui/coss/scroll-area";
+import { useOverlay } from "@/features/core/ui/components/overlay";
+import { Button } from "@/features/core/ui/coss/button";
+import { Badge } from "@/features/core/ui/coss/badge";
+import { Input } from "@/features/core/ui/coss/input";
+import { Textarea } from "@/features/core/ui/coss/textarea";
+import { Card } from "@/features/core/ui/coss/card";
+import { Alert } from "@/features/core/ui/coss/alert";
+import { Empty } from "@/features/core/ui/coss/empty";
+import { cn } from "@/features/core/ui/coss/lib/utils";
+import {
+  Dialog,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogPanel,
+  DialogFooter,
+} from "@/features/core/ui/coss/dialog";
+import type { FC } from "react";
+import { useLogicState } from "@app/common/features/core/logic/use-logic-state";
+import { useLogic } from "@/features/core/logic/use-logic";
+import type { SearchShareModalProps } from "../types";
+import {
+  type LinkField,
+  SearchShareModalLogic,
+} from "./search-share-modal-logic";
+import { SearchShareLinkRow } from "./search-share-link-row";
+import { buildSearchShareSummary } from "./search-share-summary";
+import { XIcon } from "@/features/icons/ui";
+
+export const SearchShareModal: FC<SearchShareModalProps> = ({
+  isOpen,
+  onClose,
+  onCreateLink,
+  onCopyLink,
+  title,
+  description,
+  onTitleChange,
+  onDescriptionChange,
+  definition,
+  canCreateLink,
+  hasEquivalentPublicLink,
+  shareUrl,
+  creationState,
+  errorMessage,
+  existingLinks,
+  existingLinksLoadState,
+  existingLinksError,
+  deletingSharedResourceId,
+  buildExistingLinkUrl,
+  onCopyExistingLink,
+  onDeleteExistingLink,
+  onUpdateExistingLink,
+}) => {
+  const { logic, state } = useLogic({
+    LogicClass: SearchShareModalLogic,
+    deps: {},
+    inputs: {
+      onUpdateExistingLink,
+    },
+  });
+  const {
+    editingTitleLinkId,
+    editingDescriptionLinkId,
+    titleDraft,
+    descriptionDraft,
+    unsavedFields,
+  } = state;
+  const { pendingByKey } = useLogicState(logic.plugins.saves);
+  const dialogOverlay0 = useOverlay({
+    kind: "dialog",
+    isOpen,
+    onClose: onClose,
+  });
+  if (!isOpen) {
+    return null;
+  }
+  const summaryRows = buildSearchShareSummary(definition);
+  const hasLink = Boolean(shareUrl);
+  const createButtonLabel = hasLink ? "Link copied" : "Create Link";
+  const isCreateLinkDisabled =
+    !canCreateLink || hasLink || hasEquivalentPublicLink;
+  return (
+    <Dialog {...dialogOverlay0.rootProps} {...dialogOverlay0.modalProps}>
+      <DialogPopup
+        portalProps={dialogOverlay0.portalProps}
+        {...dialogOverlay0.popupProps}
+        {...dialogOverlay0.focusProps}
+        aria-label={"Share search"}
+        showCloseButton={false}
+      >
+        <DialogHeader>
+          <div className="flex items-center justify-between gap-2">
+            <DialogTitle>Share Search</DialogTitle>
+            <Button
+              aria-label="Close share search"
+              onClick={onClose}
+              variant="ghost"
+              size="icon-sm"
+            >
+              <XIcon className="shrink-0" />
+            </Button>
+          </div>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex min-w-0 flex-col gap-4">
+            <Badge>Public link</Badge>
+            <span className={cn(undefined, "text-muted-foreground")}>
+              Anyone with this link can open the shared search scope.
+            </span>
+
+            <div
+              className={cn("flex flex-col gap-2", undefined)}
+              style={undefined}
+            >
+              <label htmlFor="shared-search-title">Title</label>
+              <Input
+                id="shared-search-title"
+                value={title}
+                placeholder="Optional title"
+                size="sm"
+                onChange={(event) => onTitleChange(event.target.value)}
+              />
+            </div>
+
+            <div
+              className={cn("flex flex-col gap-2", undefined)}
+              style={undefined}
+            >
+              <label htmlFor="shared-search-description">Description</label>
+              <Textarea
+                id={"shared-search-description"}
+                value={description}
+                placeholder={"Optional description"}
+                rows={4}
+                className={cn("min-h-24", undefined)}
+                onChange={(event) => onDescriptionChange(event.target.value)}
+              />
+            </div>
+
+            <Card className={cn("min-w-0", undefined)} style={undefined}>
+              {summaryRows.map((row) => (
+                <div
+                  key={row.label}
+                  className={cn("flex justify-between gap-4", undefined)}
+                  style={undefined}
+                >
+                  <span className={cn(undefined, "text-muted-foreground")}>
+                    {row.label}
+                  </span>
+                  <span>{row.value}</span>
+                </div>
+              ))}
+            </Card>
+
+            {hasLink ? (
+              <div className={cn("w-full", undefined)} style={undefined}>
+                <Input
+                  aria-label="Shared search URL"
+                  value={shareUrl ?? ""}
+                  size="sm"
+                  disabled
+                  onChange={(event) => undefined}
+                />
+              </div>
+            ) : null}
+
+            {errorMessage ? (
+              <Alert variant={"error"} role={"status"}>
+                {errorMessage}
+              </Alert>
+            ) : null}
+
+            <Card className={cn("min-w-0", undefined)} style={undefined}>
+              <div
+                className={cn("flex flex-col gap-1 min-w-0", undefined)}
+                style={undefined}
+              >
+                <span>Create New Public Link</span>
+                {!canCreateLink ? (
+                  <span className={cn(undefined, "text-muted-foreground")}>
+                    Set a query or filters first to create a public link.
+                  </span>
+                ) : hasEquivalentPublicLink ? (
+                  <span className={cn(undefined, "text-muted-foreground")}>
+                    A public link already exists for this search scope.
+                  </span>
+                ) : null}
+              </div>
+              <Button
+                onClick={onCreateLink}
+                loading={creationState === "running"}
+                disabled={isCreateLinkDisabled}
+                variant={"default"}
+              >
+                {createButtonLabel}
+              </Button>
+            </Card>
+
+            <div className={cn("flex flex-col gap-3 pt-2", undefined)}>
+              <span>Your Public Links</span>
+              {existingLinksLoadState === "running" ? (
+                <Empty>Loading links...</Empty>
+              ) : existingLinksError ? (
+                <Alert variant={"error"} role={"status"}>
+                  {existingLinksError}
+                </Alert>
+              ) : existingLinks.length === 0 ? (
+                <Empty>No public links created yet.</Empty>
+              ) : (
+                <Card style={undefined} className={"max-h-85"}>
+                  <ScrollArea className={"flex flex-col"}>
+                    <div className={"flex flex-col"}>
+                      {existingLinks.map((link) => {
+                        const unsaved =
+                          unsavedFields[link.sharedResourceId] ?? [];
+                        const isSaving = (field: LinkField) =>
+                          unsaved.some(
+                            (one) => !one.failed && one.field === field,
+                          );
+                        return (
+                          <SearchShareLinkRow
+                            key={link.sharedResourceId}
+                            link={link}
+                            url={buildExistingLinkUrl(link)}
+                            isDeleting={
+                              deletingSharedResourceId === link.sharedResourceId
+                            }
+                            failedFields={unsaved
+                              .filter((one) => one.failed)
+                              .map((one) => one.field)}
+                            isLocked={link.sharedResourceId in pendingByKey}
+                            titleField={{
+                              isEditing:
+                                editingTitleLinkId === link.sharedResourceId,
+                              isSaving: isSaving("title"),
+                              draft: titleDraft,
+                              onDraftChange: logic.setTitleDraft,
+                              onKeyDown: (event) =>
+                                logic.handleTitleKeyDown(event, link),
+                              onEdit: () => logic.startEditingTitle(link),
+                              onSave: () => void logic.saveTitle(link),
+                              onCancel: () => logic.cancelEditingTitle(),
+                            }}
+                            descriptionField={{
+                              isEditing:
+                                editingDescriptionLinkId ===
+                                link.sharedResourceId,
+                              isSaving: isSaving("description"),
+                              draft: descriptionDraft,
+                              onDraftChange: logic.setDescriptionDraft,
+                              onKeyDown: (event) =>
+                                logic.handleDescriptionKeyDown(event, link),
+                              onEdit: () => logic.startEditingDescription(link),
+                              onSave: () => void logic.saveDescription(link),
+                              onCancel: () => logic.cancelEditingDescription(),
+                            }}
+                            onCopy={() => onCopyExistingLink(link)}
+                            onDelete={() => onDeleteExistingLink(link)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </ScrollArea>
+                </Card>
+              )}
+            </div>
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          {hasLink ? (
+            <>
+              <Button onClick={onClose} variant={"outline"}>
+                {"Close"}
+              </Button>
+              <Button onClick={onCopyLink} variant={"default"}>
+                {"Copy Link"}
+              </Button>
+            </>
+          ) : (
+            <Button onClick={onClose} variant={"outline"}>
+              {"Close"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+};

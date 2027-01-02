@@ -1,0 +1,99 @@
+name: Staging Artifacts
+
+# Builds reusable component artifacts (web, runtime, functions, auth,
+# storageGateway, restGateway, migrations) for incremental staging deploys.
+# Runs with read-only permissions and zero secrets so shared PR runners stay
+# isolated from staging and production credentials.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-artifacts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build staging component artifacts
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Set up the pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Compute component input hashes
+        id: hashes
+        run: |
+          node --input-type=module -e "
+          import { appendFileSync } from 'node:fs';
+          import { computeStagingStateInputs } from './scripts/deploy/staging-components.mjs';
+          const inputs = await computeStagingStateInputs();
+          const lines = [
+            'head_sha=' + inputs.headSha,
+            'web=' + inputs.componentHashes.web,
+            'runtime=' + inputs.componentHashes.runtime,
+            'functions=' + inputs.componentHashes.functions,
+          ];
+          appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          "
+
+      - name: Restore cached web component
+        id: web-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/staging-ci/web-${{ steps.hashes.outputs.web }}
+          key: staging-part-v1-${{ runner.os }}-${{ runner.arch }}-web-${{ steps.hashes.outputs.web }}
+
+      - name: Restore cached runtime component
+        id: runtime-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/staging-ci/runtime-${{ steps.hashes.outputs.runtime }}
+          key: staging-part-v1-${{ runner.os }}-${{ runner.arch }}-runtime-${{ steps.hashes.outputs.runtime }}
+
+      - name: Restore cached functions component
+        id: functions-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/staging-ci/functions-${{ steps.hashes.outputs.functions }}
+          key: staging-part-v1-${{ runner.os }}-${{ runner.arch }}-functions-${{ steps.hashes.outputs.functions }}
+
+      - name: Set up pnpm and install dependencies
+        if: ${{ steps.web-cache.outputs.cache-hit != 'true' || steps.runtime-cache.outputs.cache-hit != 'true' || steps.functions-cache.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "true"
+          save-cache: "false"
+
+      # Reuse main's React Compiler Babel cache so a web rebuild skips
+      # recompiling unchanged modules.
+      - name: Restore the React Compiler results of main
+        if: ${{ steps.web-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/react-compiler-babel
+          key: react-compiler-${{ runner.os }}-${{ runner.arch }}-${{ steps.hashes.outputs.web }}
+          restore-keys: |
+            react-compiler-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build and package changed staging components
+        run: node scripts/deploy/build-staging-artifacts.mjs --package --out .cache/staging-artifact --cache-dir .cache/staging-ci
+
+      - name: Upload staging component artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: staging-artifacts-${{ steps.hashes.outputs.head_sha }}
+          path: .cache/staging-artifact
+          retention-days: 3
+          if-no-files-found: error

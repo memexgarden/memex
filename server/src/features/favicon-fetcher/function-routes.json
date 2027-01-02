@@ -1,0 +1,7 @@
+{
+  "fetch-favicon": {
+    "source": "handlers/index.ts",
+    "handler": "fetchFavicon",
+    "options": "fetchFaviconOptions"
+  }
+}

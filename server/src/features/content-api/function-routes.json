@@ -1,0 +1,7 @@
+{
+  "get-content": {
+    "source": "handlers/get-content.ts",
+    "handler": "getContent",
+    "options": "getContentOptions"
+  }
+}

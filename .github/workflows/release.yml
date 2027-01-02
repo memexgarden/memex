@@ -1,0 +1,200 @@
+name: Release
+# `release-timer.mjs` reads this name.
+# The operator reads it in the approval of a release that was started by hand.
+run-name: Release (${{ inputs.cadence }})
+
+# `release-timer.yml` starts the hourly release.
+on:
+  workflow_dispatch:
+    inputs:
+      cadence:
+        description: Target set to release (all for manual deploy, hourly for automatic follow-ups, daily for full set)
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - hourly
+          - daily
+      prepared_hash:
+        description: Native inputs already prepared by the calling release
+        required: false
+        type: string
+      sha:
+        description: Commit SHA on main to release (defaults to HEAD of main)
+        required: false
+        type: string
+      phone_tests_run:
+        description: Run ID of release-daily.yml whose phone test results apply to this daily release
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  queue: max
+
+jobs:
+  confirm:
+    name: Confirm the start
+    uses: ./.github/workflows/release-confirm.yml
+    secrets: inherit
+
+  # A failed release blocks the automatic ones until its fix is merged. See
+  # `scripts/deploy/release/release-block.mjs`.
+  blocked:
+    name: Check for a failed release
+    needs: confirm
+    # `release-blocked.yml` writes the same issue.
+    concurrency:
+      group: release-block
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    outputs:
+      blocked: ${{ steps.check.outputs.blocked }}
+      fix_shas: ${{ steps.check.outputs.fix_shas }}
+    steps:
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts
+
+      - name: Set up pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check that no failed release waits for its fix
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_MAINTAINERS: ${{ vars.TEMPLATE_MAINTAINERS }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: node scripts/deploy/release/release-block-sync.mjs check
+
+  release:
+    name: Release
+    needs: [confirm, blocked]
+    if: ${{ needs.blocked.outputs.blocked == 'false' }}
+    permissions:
+      actions: write
+      contents: read
+      deployments: write
+      id-token: write
+      pull-requests: read
+    uses: ./.github/workflows/release-pipeline.yml
+    with:
+      sha: ${{ inputs.sha }}
+      cadence: ${{ inputs.cadence }}
+      require_ci_passed: ${{ inputs.cadence == 'hourly' }}
+      phone_tests_run: ${{ inputs.phone_tests_run }}
+      fix_shas: ${{ needs.blocked.outputs.fix_shas }}
+    secrets: inherit
+
+  prepare-native:
+    needs: release
+    if: ${{ !inputs.sha && vars.MEMEX_SELF_HOSTED_ENABLED == 'true' && needs.release.outputs.published_tag == '' && needs.release.outputs.needs_native_prepare == 'true' }}
+    permissions:
+      contents: write
+      actions: write
+      deployments: read
+    uses: ./.github/workflows/release-native.yml
+    secrets:
+      MEMEX_SIGNING_PRIVATE_KEY: ${{ secrets.MEMEX_SIGNING_PRIVATE_KEY }}
+    with:
+      prepared_hash: ${{ inputs.prepared_hash || '' }}
+      sha: ${{ needs.release.outputs.product_sha }}
+
+  finalize-native:
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.published_tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Refuse a second attempt
+        if: ${{ github.run_attempt > 1 }}
+        run: |
+          echo "::error::A second attempt skips the approval. Start a new release instead."
+          exit 1
+
+      - name: Mark the deployed self-hosted archive stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.published_tag }}
+        run: gh release edit "$TAG" --prerelease=false --latest=false
+
+  docker:
+    needs: [release, finalize-native]
+    if: ${{ !cancelled() && needs.finalize-native.result == 'success' && vars.MEMEX_DOCKER_ENABLED == 'true' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release-docker.yml
+    with:
+      sha: ${{ needs.release.outputs.product_sha }}
+      tag: ${{ needs.release.outputs.published_tag }}
+
+  record-native:
+    needs: [release, finalize-native, docker]
+    if: ${{ !cancelled() && needs.finalize-native.result == 'success' && (needs.docker.result == 'success' || needs.docker.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.release.outputs.product_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+      - name: Record only a finalized archive still served by the live channel
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRODUCT_SHA: ${{ needs.release.outputs.product_sha }}
+          MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
+          MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
+          MEMEX_NATIVE_TAG: ${{ needs.release.outputs.published_tag }}
+        run: |
+          node scripts/deploy/release/self-hosted.mjs verify-tag
+          node scripts/deploy/release/ledger.mjs record --target self-hosted --hash "${MEMEX_NATIVE_TAG##*-}" --sha "$PRODUCT_SHA"
+
+  # GitHub sends no event about a run that `github.token` started, such as each
+  # automatic release, so this starts `release-blocked.yml` itself.
+  report-failure:
+    name: Report a failure
+    needs:
+      [
+        confirm,
+        blocked,
+        release,
+        prepare-native,
+        finalize-native,
+        docker,
+        record-native,
+      ]
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the workflow that blocks the next releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run release-blocked.yml --ref main -f run_id="$GITHUB_RUN_ID"

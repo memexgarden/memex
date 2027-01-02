@@ -1,0 +1,41 @@
+{
+  "auto-tag-content": {
+    "source": "handlers/auto-tag-content.ts",
+    "handler": "autoTagContent",
+    "options": "autoTagContentOptions",
+    "lazy": true
+  },
+  "create-auto-tagging-rule": {
+    "source": "handlers/auto-tagging-rules.ts",
+    "handler": "createAutoTaggingRule",
+    "options": "createAutoTaggingRuleOptions",
+    "lazy": true
+  },
+  "enqueue-auto-tagging-backfill": {
+    "source": "handlers/enqueue-auto-tagging-backfill.ts",
+    "handler": "enqueueAutoTaggingBackfill",
+    "options": "enqueueAutoTaggingBackfillOptions"
+  },
+  "get-auto-tagging-backfill-estimate": {
+    "source": "handlers/get-auto-tagging-backfill-estimate.ts",
+    "handler": "getAutoTaggingBackfillEstimate",
+    "options": "getAutoTaggingBackfillEstimateOptions"
+  },
+  "list-auto-tagging-backfill-queue": {
+    "source": "handlers/list-auto-tagging-backfill-queue.ts",
+    "handler": "listAutoTaggingBackfillQueue",
+    "options": "listAutoTaggingBackfillQueueOptions",
+    "lazy": true
+  },
+  "list-auto-tagging-rules": {
+    "source": "handlers/auto-tagging-rules.ts",
+    "handler": "listAutoTaggingRules",
+    "options": "listAutoTaggingRulesOptions",
+    "lazy": true
+  },
+  "retry-connection-failed-auto-tagging": {
+    "source": "handlers/retry-connection-failed-auto-tagging.ts",
+    "handler": "retryConnectionFailedAutoTaggingForUser",
+    "options": "retryConnectionFailedAutoTaggingOptions"
+  }
+}

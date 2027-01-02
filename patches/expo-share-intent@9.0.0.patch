@@ -1,0 +1,74 @@
+diff --git a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
+index ff5b1001e7bb3443482727cec48c22579465c73b..baa0ecfc6ee7c6ed33c7677620b55df63e8782df 100644
+--- a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
++++ b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
+@@ -55,8 +55,30 @@ class ExpoShareIntentModule : Module() {
+             instance!!.sendEvent("onError", mapOf("value" to message))
+         }
+ 
++        /**
++         * A shared file can be gone, or its access withdrawn, before the app
++         * reads it. The app then gets the uri without details, so that it can
++         * handle a file that it cannot read. Another app can only grant access
++         * to a content uri. Any other uri would open with this app's own access.
++         */
++        private fun getFileInfo(uri: Uri, sharedType: String?): Map<String, String?>? {
++            if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
++                notifyError("Cannot read a shared file with the scheme ${uri.scheme}")
++                return null
++            }
++            return try {
++                readFileInfo(uri)
++            } catch (exception: Exception) {
++                notifyError("Cannot read the shared file: ${exception.message}")
++                mapOf(
++                    "contentUri" to uri.toString(),
++                    "mimeType" to (sharedType ?: "application/octet-stream"),
++                )
++            }
++        }
++
+         @SuppressLint("Range")
+-        private fun getFileInfo(uri: Uri): Map<String, String?> {
++        private fun readFileInfo(uri: Uri): Map<String, String?> {
+             val resolver: ContentResolver? = instance?.currentActivity?.contentResolver
+                     ?: instance?.context?.contentResolver
+             if (resolver == null) {
+@@ -66,11 +88,13 @@ class ExpoShareIntentModule : Module() {
+                     "filePath" to instance?.getAbsolutePath(uri),
+                 )
+             }
+-            val queryResult: Cursor = resolver.query(uri, null, null, null, null)!!
+-            queryResult.moveToFirst()
+-            val fileName = queryResult.getString(queryResult.getColumnIndex(OpenableColumns.DISPLAY_NAME))
+-            val fileSize = queryResult.getString(queryResult.getColumnIndex(OpenableColumns.SIZE))
+-            queryResult.close()
++            val (fileName, fileSize) = resolver.query(uri, null, null, null, null)!!.use { queryResult ->
++                queryResult.moveToFirst()
++                Pair(
++                    queryResult.getString(queryResult.getColumnIndex(OpenableColumns.DISPLAY_NAME)),
++                    queryResult.getString(queryResult.getColumnIndex(OpenableColumns.SIZE)),
++                )
++            }
+ 
+             val mimeType = resolver.getType(uri)!!
+ 
+@@ -142,14 +166,16 @@ class ExpoShareIntentModule : Module() {
+                 if (intent.action == Intent.ACTION_SEND) {
+                     val uri = intent.parcelable<Uri>(Intent.EXTRA_STREAM);
+                     if (uri != null) {
+-                        notifyShareIntent(mapOf( "files" to arrayOf(getFileInfo(uri), "type" to "file")))
++                        val file = getFileInfo(uri, intent.type) ?: return
++                        notifyShareIntent(mapOf( "files" to arrayOf(file, "type" to "file")))
+                     } else {
+                         notifyError("empty uri for file sharing: " + intent.action)
+                     }
+                 } else if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                     val uris = intent.parcelableArrayList<Uri>(Intent.EXTRA_STREAM)
+                     if (uris != null) {
+-                        notifyShareIntent(mapOf( "files" to uris.map { getFileInfo(it) }, "type" to "file"))
++                        val files = uris.mapNotNull { getFileInfo(it, intent.type) }
++                        if (files.isNotEmpty()) notifyShareIntent(mapOf( "files" to files, "type" to "file"))
+                     } else {
+                         notifyError("empty uris array for file sharing: " + intent.action)
+                     }

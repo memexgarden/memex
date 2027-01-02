@@ -1,0 +1,588 @@
+import { Effect } from "effect";
+import { LatestRequest } from "@app/common/features/cancellation/utils/latest-request";
+import { relaySessionToOpenerEffect } from "@/features/auth/ui/hosted-oauth-popup";
+import { readXLinkRequest } from "@/features/auth/utils/x-link-request";
+import type { NavigateFunction } from "react-router-dom";
+import { Logic, type TaskState } from "@app/common/features/core/logic/logic";
+import { runTask } from "@app/common/features/core/logic/logic-task";
+import type { OptionsContextType } from "@/features/core/live/options-script/types";
+import { getTotalUsageBalanceMicros } from "@app/common/features/core/utils/billing/usage-balance";
+import { isDashboardRootTarget } from "@/features/dashboard/utils/is-forced-mobile-dashboard";
+import { MOBILE_DASHBOARD_NAVIGATION_EVENT_NAME } from "@/features/core/utils/open-in-viewer";
+import { getDashboardAuthSyncConfig } from "./app/auth-sync-config";
+import { getInactiveTwitterBotDashboardViewerState } from "@/features/twitter-bot/types";
+import { websiteSessionBackground } from "./website-session";
+import { takeTwitterClaimNoticeEffect } from "@/features/auth/utils/take-twitter-claim-notice";
+import { openPricingLinkEffect } from "@/features/entitlements/utils/open-pricing-link";
+import { runReportedTask } from "./run-reported-task";
+import { startXLink } from "./start-x-link";
+import { resolveTwitterBotDashboardViewerEffect } from "./resolve-twitter-bot-dashboard-viewer";
+import { navigateWhileOpen } from "./navigate-while-open";
+import { readMobileDashboardTarget } from "./read-mobile-dashboard-target";
+import {
+  isMissingUserProfile,
+  readUnknownSession,
+  recoverMissingUserProfile,
+  signOutUnreachableAccount,
+} from "./web-app-missing-user-recovery";
+import {
+  shouldRouteDashboardUserToOnboarding,
+  getWebAppInnerBootState,
+} from "./web-app-boot-state";
+import {
+  getAuthRelayKey,
+  readPendingDashboardAuthRedirect,
+  postMobileAuthStateSync,
+  syncMobileAuthSessionEffect,
+} from "./web-app-mobile-auth-sync";
+
+type GlobalState = OptionsContextType["globalState"];
+
+export type WebAppInnerLogicInputs = {
+  auth: OptionsContextType["bgModules"]["auth"];
+  bgModules: Pick<
+    OptionsContextType["bgModules"],
+    "onboarding" | "errorHandling"
+  >;
+  globalLogic: Pick<
+    OptionsContextType["globalLogic"],
+    | "setTwitterBotDashboardViewer"
+    | "completeWebsiteAuthentication"
+    | "clearWebsiteAuthentication"
+    | "refreshGlobalState"
+    | "setTwitterClaimDashboardNotice"
+    | "requestUpgradeFlow"
+    | "applyPricingOnboardingCompletion"
+  >;
+  hasAuthSession: GlobalState["hasAuthSession"];
+  loadState: TaskState;
+  user: GlobalState["user"];
+  pathname: string;
+  search: string;
+  twitterBotDashboardTid: string | null;
+  twitterBotDashboardViewer: GlobalState["twitterBotDashboardViewer"];
+  navigate: NavigateFunction;
+  /** The route found a stored session and renders during the global load. */
+  renderBeforeLoad: boolean;
+  /** The page opens without waiting for the account. */
+  skipAuthBootGate?: boolean;
+  /** An account signed out while the app was open. */
+  hasAccountLeft: boolean;
+};
+
+export type WebAppInnerLogicState = {
+  /** Read from storage with `checkedAt`, for the boot state's redirect timeout. */
+  pendingDashboardAuthRedirectAt: number | null;
+  pendingDashboardAuthRedirectCheckedAt: number;
+  hasLoadedOnce: boolean;
+};
+
+/**
+ * Keeps the web app's auth boot in step with the route and the global auth
+ * state: resolves the twitter bot viewer, recovers a missing user profile,
+ * syncs auth to the native shell, relays auth to the opener, and redirects.
+ */
+export class WebAppInnerLogic extends Logic<
+  { initialInputs: WebAppInnerLogicInputs },
+  WebAppInnerLogicState & {
+    /** Whether the wait for the profile of a signed-in account gave up. */
+    accountAccess: "unknown" | "unreachable" | "retrying";
+    readSessionState: TaskState;
+    readSessionError: string | null;
+    signOutState: TaskState;
+    signOutError: string | null;
+    openPricingState: TaskState;
+    openPricingError: string | null;
+    twitterClaimNoticeError: boolean;
+    takeClaimNoticeState: TaskState;
+    takeClaimNoticeError: string | null;
+  }
+> {
+  private hasOpenedPricing = false;
+  private hasStartedXLink = false;
+  private isReady = false;
+  // The opener waits for this session, so the relay finishes after the page
+  // closes. Only an account change stops it.
+  private readonly authRelay = new LatestRequest(new AbortController().signal);
+  private readonly mobileSessionRequest = new LatestRequest(() => this.signal);
+  private mobileSessionSync: { userId: string } | null = null;
+  private readonly twitterBotViewerRequest = new LatestRequest(
+    () => this.signal,
+  );
+  private twitterBotViewerInFlightTid: string | null = null;
+  private twitterBotViewerSettledTid: string | null = null;
+  private readonly recoveryRequest = new LatestRequest(() => this.signal);
+  private missingUserRecovery:
+    | (Pick<WebAppInnerLogicInputs, "auth" | "globalLogic"> & {
+        signal: AbortSignal;
+      })
+    | null = null;
+  private claimNoticeUserId: string | null = null;
+  private shouldClearPendingDashboardAuthRedirect = false;
+
+  constructor(deps: { initialInputs: WebAppInnerLogicInputs }) {
+    super({
+      deps,
+      initialState: {
+        ...readPendingDashboardAuthRedirect(),
+        hasLoadedOnce: deps.initialInputs.loadState === "success",
+        accountAccess: "unknown",
+        readSessionState: "pristine",
+        readSessionError: null,
+        signOutState: "pristine",
+        signOutError: null,
+        openPricingState: "pristine",
+        openPricingError: null,
+        twitterClaimNoticeError: false,
+        takeClaimNoticeState: "pristine",
+        takeClaimNoticeError: null,
+      },
+    });
+  }
+
+  protected async onInitialize(): Promise<void> {
+    this.isReady = true;
+    const handleMobileDashboardNavigation = (event: Event): void => {
+      const target = readMobileDashboardTarget(event);
+      if (target != null) this.currentInputs.navigate(target);
+    };
+    window.addEventListener(
+      MOBILE_DASHBOARD_NAVIGATION_EVENT_NAME,
+      handleMobileDashboardNavigation,
+    );
+    this.registerCleanup(() => {
+      window.removeEventListener(
+        MOBILE_DASHBOARD_NAVIGATION_EVENT_NAME,
+        handleMobileDashboardNavigation,
+      );
+      this.twitterBotViewerRequest.cancel();
+      this.twitterBotViewerInFlightTid = null;
+    });
+    this.syncTwitterBotDashboardViewer();
+    this.recoverMissingDashboardUser();
+    this.syncMobileAuthState();
+    this.handleSignedInUser();
+    this.routeDashboardUserToOnboarding();
+    this.loadTwitterClaimDashboardNotice();
+    this.clearPendingDashboardAuthRedirect();
+    void this.openPricingFromUrl();
+  }
+
+  protected onInputsChange(previous: WebAppInnerLogicInputs): void {
+    const inputs = this.currentInputs;
+    const changed = (key: keyof WebAppInnerLogicInputs) =>
+      previous[key] !== inputs[key];
+    if (inputs.loadState === "success" && !this.state.hasLoadedOnce) {
+      this.setState({ hasLoadedOnce: true });
+    }
+    if (
+      changed("loadState") ||
+      changed("hasAuthSession") ||
+      changed("user") ||
+      changed("pathname") ||
+      changed("search")
+    ) {
+      this.refreshPendingDashboardAuthRedirect();
+    }
+    if (!this.isReady) {
+      return;
+    }
+
+    if (
+      changed("auth") ||
+      changed("globalLogic") ||
+      changed("hasAuthSession") ||
+      changed("pathname") ||
+      changed("twitterBotDashboardViewer") ||
+      changed("twitterBotDashboardTid")
+    ) {
+      this.syncTwitterBotDashboardViewer();
+    }
+    if (
+      changed("auth") ||
+      changed("globalLogic") ||
+      changed("hasAuthSession") ||
+      changed("loadState") ||
+      changed("pathname") ||
+      changed("user")
+    ) {
+      this.recoverMissingDashboardUser();
+    }
+    if (
+      changed("auth") ||
+      changed("hasAuthSession") ||
+      previous.user?.id !== inputs.user?.id ||
+      previous.user?.entitlements !== inputs.user?.entitlements
+    ) {
+      this.syncMobileAuthState();
+    }
+    if (
+      changed("auth") ||
+      changed("user") ||
+      getAuthRelayKey(previous) !== getAuthRelayKey(inputs)
+    ) {
+      this.handleSignedInUser();
+    }
+    if (
+      changed("hasAuthSession") ||
+      changed("pathname") ||
+      changed("navigate") ||
+      changed("user")
+    ) {
+      this.routeDashboardUserToOnboarding();
+    }
+    if (
+      changed("globalLogic") ||
+      changed("hasAuthSession") ||
+      changed("pathname") ||
+      changed("user")
+    ) {
+      this.loadTwitterClaimDashboardNotice();
+    }
+    this.clearPendingDashboardAuthRedirect();
+    void this.openPricingFromUrl();
+  }
+
+  private async openPricingFromUrl(): Promise<void> {
+    const { user, search, pathname, globalLogic, bgModules } =
+      this.currentInputs;
+    if (
+      (pathname !== "/dashboard" && !pathname.startsWith("/dashboard/")) ||
+      new URLSearchParams(search).get("pricing") !== "1"
+    ) {
+      this.hasOpenedPricing = false;
+      return;
+    }
+    if (this.signal.aborted || this.hasOpenedPricing || !user) return;
+
+    this.hasOpenedPricing = true;
+    await this.executeTask("openPricing", () =>
+      openPricingLinkEffect({
+        search,
+        globalLogic,
+        bgModules,
+        getSignal: () => this.signal,
+        isCurrentPage: () =>
+          this.currentInputs.pathname === pathname &&
+          this.currentInputs.search === search,
+      }),
+    );
+  }
+
+  private syncTwitterBotDashboardViewer(): void {
+    const {
+      auth,
+      globalLogic,
+      hasAuthSession,
+      pathname,
+      twitterBotDashboardTid,
+    } = this.currentInputs;
+    const twitterBotDashboardViewer =
+      this.currentInputs.twitterBotDashboardViewer ??
+      getInactiveTwitterBotDashboardViewerState();
+    if (
+      hasAuthSession === true ||
+      !isDashboardRootTarget(pathname) ||
+      twitterBotDashboardTid == null
+    ) {
+      this.twitterBotViewerRequest.cancel();
+      this.twitterBotViewerInFlightTid = null;
+      this.twitterBotViewerSettledTid = null;
+      if (twitterBotDashboardViewer.status !== "inactive") {
+        globalLogic.setTwitterBotDashboardViewer(
+          getInactiveTwitterBotDashboardViewerState(),
+        );
+      }
+      return;
+    }
+    // A lookup for this tid is running, or already settled (including an
+    // error): do not restart it, or its own state writes would loop.
+    if (
+      this.twitterBotViewerInFlightTid === twitterBotDashboardTid ||
+      this.twitterBotViewerSettledTid === twitterBotDashboardTid
+    ) {
+      return;
+    }
+    const currentViewerState = twitterBotDashboardViewer;
+    const hasResolvedViewerState =
+      currentViewerState.status === "active" ||
+      currentViewerState.status === "claimed" ||
+      currentViewerState.status === "not-found";
+    const needsTwitterProfileHydration =
+      (currentViewerState.status === "active" ||
+        currentViewerState.status === "claimed") &&
+      currentViewerState.twitterProfile == null;
+    if (
+      currentViewerState.requestedTid === twitterBotDashboardTid &&
+      hasResolvedViewerState &&
+      !needsTwitterProfileHydration
+    ) {
+      return;
+    }
+    this.twitterBotViewerInFlightTid = twitterBotDashboardTid;
+    this.twitterBotViewerSettledTid = null;
+    if (
+      currentViewerState.status !== "loading" ||
+      currentViewerState.requestedTid !== twitterBotDashboardTid
+    ) {
+      globalLogic.setTwitterBotDashboardViewer({
+        status: "loading",
+        requestedTid: twitterBotDashboardTid,
+        twitterHandle: twitterBotDashboardTid,
+        isReadOnly: true as const,
+      });
+    }
+    void runTask({
+      deps: this.deps,
+      name: "resolveTwitterBotDashboardViewer",
+      signal: this.twitterBotViewerRequest.start(),
+      task: () =>
+        resolveTwitterBotDashboardViewerEffect({
+          auth,
+          globalLogic,
+          tid: twitterBotDashboardTid,
+          onSettled: () => {
+            this.twitterBotViewerInFlightTid = null;
+            this.twitterBotViewerSettledTid = twitterBotDashboardTid;
+          },
+        }),
+    });
+  }
+
+  retryAccount = (): void => {
+    if (this.currentInputs.hasAuthSession == null) {
+      void this.executeTask("readSession", () =>
+        readUnknownSession(this.currentInputs),
+      );
+      return;
+    }
+    this.recoverMissingDashboardUser();
+  };
+
+  signOut = (): Promise<void> =>
+    this.executeTask("signOut", () =>
+      signOutUnreachableAccount(this.currentInputs),
+    );
+
+  /** Waits for a missing user profile. Boot offers a retry when it gives up. */
+  private recoverMissingDashboardUser(): void {
+    const { auth, bgModules, globalLogic } = this.currentInputs;
+    if (!isMissingUserProfile(this.currentInputs)) {
+      this.missingUserRecovery = null;
+      this.recoveryRequest.cancel();
+      if (this.state.accountAccess !== "unknown") {
+        this.setState({ accountAccess: "unknown" });
+      }
+      return;
+    }
+    const signal = this.signal;
+    if (
+      this.missingUserRecovery?.signal === signal &&
+      this.missingUserRecovery.auth === auth &&
+      this.missingUserRecovery.globalLogic === globalLogic
+    ) {
+      return;
+    }
+    const recovery = { auth, globalLogic, signal };
+    this.missingUserRecovery = recovery;
+    if (this.state.accountAccess === "unreachable") {
+      this.setState({ accountAccess: "retrying" });
+    }
+    void runReportedTask({
+      deps: this.deps,
+      errorHandling: bgModules.errorHandling,
+      name: "recoverMissingUser",
+      signal: this.recoveryRequest.start(),
+      work: recoverMissingUserProfile({ auth, globalLogic }),
+    }).then((completed) => {
+      if (this.missingUserRecovery !== recovery) return;
+      this.missingUserRecovery = null;
+      if (signal.aborted) return;
+      this.setState({ accountAccess: completed ? "unknown" : "unreachable" });
+    });
+  }
+
+  private syncMobileAuthState(): void {
+    const { auth, bgModules, hasAuthSession, user } = this.currentInputs;
+    if (
+      typeof window === "undefined" ||
+      hasAuthSession == null ||
+      (hasAuthSession && !user)
+    ) {
+      return;
+    }
+    const entitlements = user?.entitlements ?? null;
+    postMobileAuthStateSync({
+      windowObject: window,
+      hasAuthSession,
+      userId: user?.id ?? null,
+      remainingUsageBalanceMicros:
+        entitlements != null
+          ? getTotalUsageBalanceMicros(entitlements)
+          : undefined,
+    });
+    if (!hasAuthSession || !user) {
+      this.mobileSessionSync = null;
+      this.mobileSessionRequest.cancel();
+      return;
+    }
+    if (this.mobileSessionSync?.userId === user.id) {
+      return;
+    }
+    const sync = { userId: user.id };
+    this.mobileSessionSync = sync;
+    void runReportedTask({
+      deps: this.deps,
+      errorHandling: bgModules.errorHandling,
+      name: "syncMobileAuthSession",
+      signal: this.mobileSessionRequest.start(),
+      work: syncMobileAuthSessionEffect({ auth, windowObject: window }),
+    }).then((completed) => {
+      if (!completed && this.mobileSessionSync === sync) {
+        this.mobileSessionSync = null;
+      }
+    });
+  }
+
+  private handleSignedInUser(): void {
+    const { auth, bgModules, user, search, pathname, hasAuthSession } =
+      this.currentInputs;
+    // Only the present account and request can send a session to the opener.
+    this.authRelay.cancel();
+    if (!user) {
+      return;
+    }
+    if (typeof window !== "undefined") {
+      this.clearStoredDashboardAuthRedirect();
+    }
+    const xLink = hasAuthSession === true && readXLinkRequest(search, user.id);
+    if (xLink) {
+      // The settings page of the other account refuses the session it gets.
+      if (xLink.isForOtherAccount) window.location.replace(xLink.relayUrl);
+      else this.startXLink(xLink.relayUrl, user.id);
+      return;
+    }
+    const authSyncConfig = getDashboardAuthSyncConfig({
+      search,
+      pathname,
+      hasUser: hasAuthSession === true,
+    });
+    if (!authSyncConfig.shouldHandleAuthRelay) {
+      return;
+    }
+    void runReportedTask({
+      deps: this.deps,
+      errorHandling: bgModules.errorHandling,
+      name: "relayAuthSession",
+      signal: this.authRelay.start(),
+      work: relaySessionToOpenerEffect({
+        auth,
+        browserWindow: window,
+        errorHandling: bgModules.errorHandling,
+        requestId: authSyncConfig.requestId!,
+        navigate: navigateWhileOpen(this.signal, this.currentInputs.navigate),
+      }),
+    });
+  }
+
+  /** Settings opens this page to link X (also from the extension). */
+  private startXLink(redirectTo: string, userId: string): void {
+    if (this.hasStartedXLink || typeof window === "undefined") {
+      return;
+    }
+    this.hasStartedXLink = true;
+    const { auth, bgModules } = this.currentInputs;
+    void runReportedTask({
+      deps: this.deps,
+      errorHandling: bgModules.errorHandling,
+      name: "startXLink",
+      signal: this.signal,
+      work: startXLink({ auth, redirectTo, userId }),
+    });
+  }
+
+  private routeDashboardUserToOnboarding(): void {
+    if (!shouldRouteDashboardUserToOnboarding(this.currentInputs)) return;
+    this.currentInputs.navigate("/get-started", { replace: true });
+  }
+
+  private loadTwitterClaimDashboardNotice(): void {
+    const { auth, bgModules, globalLogic, hasAuthSession, pathname, user } =
+      this.currentInputs;
+    this.setState({ twitterClaimNoticeError: false });
+    if (
+      typeof window === "undefined" ||
+      !isDashboardRootTarget(pathname) ||
+      hasAuthSession !== true ||
+      user == null ||
+      globalLogic == null
+    ) {
+      return;
+    }
+    const { signal } = this;
+    // The read deletes the stored notice, so only another account drops it.
+    const isCurrent = () =>
+      !signal.aborted && this.currentInputs.user?.id === user.id;
+    // Another account starts its own read. The same account waits for its own.
+    if (this.claimNoticeUserId !== user.id) {
+      this.claimNoticeUserId = user.id;
+      this.setState({ takeClaimNoticeState: "pristine" });
+    }
+    void this.executeTask("takeClaimNotice", () =>
+      takeTwitterClaimNoticeEffect({
+        auth,
+        errorHandling: bgModules.errorHandling,
+        onNotice: (notice) => {
+          if (!isCurrent() || notice == null) return;
+          this.currentInputs.globalLogic?.setTwitterClaimDashboardNotice(
+            notice,
+          );
+        },
+      }).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            if (!isCurrent()) return;
+            if (!isDashboardRootTarget(this.currentInputs.pathname)) return;
+            this.setState({ twitterClaimNoticeError: true });
+          }),
+        ),
+      ),
+    );
+  }
+
+  /** Clears the stored redirect when the boot state starts asking for it. */
+  private clearPendingDashboardAuthRedirect(): void {
+    const shouldClear = getWebAppInnerBootState(
+      this.currentInputs,
+      this.state,
+    ).clearPendingDashboardAuthRedirect;
+    const startedAsking =
+      shouldClear && !this.shouldClearPendingDashboardAuthRedirect;
+    this.shouldClearPendingDashboardAuthRedirect = shouldClear;
+    if (!startedAsking || typeof window === "undefined") {
+      return;
+    }
+    this.clearStoredDashboardAuthRedirect();
+  }
+
+  private clearStoredDashboardAuthRedirect(): void {
+    websiteSessionBackground.clearDashboardAuthRedirectPending();
+    this.refreshPendingDashboardAuthRedirect();
+    this.shouldClearPendingDashboardAuthRedirect = getWebAppInnerBootState(
+      this.currentInputs,
+      this.state,
+    ).clearPendingDashboardAuthRedirect;
+  }
+
+  /** Re-reads the pending redirect; the time only matters while one is pending. */
+  private refreshPendingDashboardAuthRedirect(): void {
+    const next = readPendingDashboardAuthRedirect();
+    if (
+      next.pendingDashboardAuthRedirectAt == null &&
+      this.state.pendingDashboardAuthRedirectAt == null
+    ) {
+      return;
+    }
+    this.setState(next);
+  }
+}

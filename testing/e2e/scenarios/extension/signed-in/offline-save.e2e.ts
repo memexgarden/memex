@@ -1,0 +1,60 @@
+import { expect } from "e2e";
+import { test } from "../../../extension/fixtures.ts";
+import { ExtensionRibbonPageObject } from "../../../page-objects/extension-ribbon-page-object.ts";
+
+const SAVED_PAGES_SQL = `
+    select ce.id
+    from user_content_entities uce
+    join content_entities ce on ce.id = uce.content_id
+    where uce.user_id = $1 and ce.metadata->>'url' = $2
+      and coalesce(ce.metadata->>'unsaved', 'false') <> 'true'`;
+
+test("a save made while the connection is down is kept and lands once the extension is back online", async ({
+  browser,
+  extension,
+  signedInExtension,
+  extensionDb,
+}) => {
+  const pageUrl =
+    "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/308";
+  const params = [signedInExtension.id, pageUrl];
+  expect(await extensionDb.query(SAVED_PAGES_SQL, params)).toHaveLength(0);
+
+  await extension.openWebsite(browser, pageUrl);
+  const ribbon = new ExtensionRibbonPageObject(
+    extension.inPage(browser),
+    browser,
+  );
+  // The connection to the Memex server drops (prerequisite).
+  const network = await extension.cutBackgroundNetwork();
+  try {
+    await ribbon.openWhenSettled();
+    await ribbon.savePage.tap();
+    // Visible: the person is told the save did not reach Memex.
+    await expect(ribbon.saveError).toBeVisible();
+    await expect(ribbon.saveError).toContainText("Could not reach Memex.");
+    await expect(ribbon.saveError).not.toContainText(/failed to fetch/i);
+    await expect(ribbon.retrySavingPage).toBeVisible();
+    expect(await extensionDb.query(SAVED_PAGES_SQL, params)).toHaveLength(0);
+  } finally {
+    await network.restore();
+  }
+
+  // Back online: the extension starts again (as after Chrome stopped the
+  // idle worker) and replays the kept save, exactly once. The page starts the
+  // worker, so nothing can wait for the worker before the page opens.
+  await extension.stopServiceWorker();
+  await browser.goto(pageUrl);
+  await expect
+    .poll(
+      async () => (await extensionDb.query(SAVED_PAGES_SQL, params)).length,
+      {
+        timeout: 30_000,
+      },
+    )
+    .toBe(1);
+  // Reloaded, the page is shown as saved.
+  await extension.openWebsite(browser, pageUrl);
+  await ribbon.openWhenSettled();
+  await expect(ribbon.saved).toBeVisible();
+});

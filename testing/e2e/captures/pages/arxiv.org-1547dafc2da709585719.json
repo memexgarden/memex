@@ -1,0 +1,25 @@
+{
+  "provenance": {
+    "source": "https://arxiv.org/static/browse/0.3.4/css/arXiv.css?v=20260318",
+    "provider": "arxiv.org",
+    "capturedAt": "2026-12-27T17:38:38.680Z",
+    "license": "https://opensource.org/license/mit",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://arxiv.org/static/browse/0.3.4/css/arXiv.css?v=20260318",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/css; charset=utf-8",
+      "last-modified": "Tue, 24 Nov 2026 20:55:30 GMT"
+    },
+    "gzipBodyFile": "arxiv.org-1547dafc2da709585719.css.gz"
+  }
+}

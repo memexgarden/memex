@@ -1,0 +1,56 @@
+name: Rendering benchmark
+
+# Daily dashboard rendering benchmark on `main`. Alert-only (failed run and
+# job summary on regressions above threshold); never triggers on pull_request
+# or merge_group and blocks nothing.
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run even when no rendering input changed since the previous baseline
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rendering-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Rendering benchmark
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Set up the pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Resolve baseline commit on main
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/dev/publication-performance.mjs --schedule-base
+
+      - name: Run the benchmark
+        uses: ./.github/actions/rendering-benchmark
+        with:
+          base-ref: ${{ steps.baseline.outputs.base }}
+          first-run: ${{ steps.baseline.outputs.first-run }}
+          force: ${{ inputs.force && 'true' || 'false' }}
+          fail-on-review: "true"

@@ -1,0 +1,5 @@
+Select text to highlight it right away. You can show the system menu alongside the highlighter.
+
+Shared photos keep their order and stay saved if you leave right away. Switching accounts stops photo access for the old account. Unsupported images no longer close the app.
+
+Connection retries survive closing the recovery screen. Keyboard shortcuts with Space, Enter, arrows or F keys work again.

@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "source": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Expires",
+    "provider": "developer.mozilla.org",
+    "capturedAt": "2027-01-01T02:32:44.484Z",
+    "license": "https://creativecommons.org/licenses/by-sa/2.5/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "API keys and scripts of other hosts removed"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Expires",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html",
+      "last-modified": "Fri, 01 Jan 2027 00:42:37 GMT"
+    },
+    "gzipBodyFile": "developer.mozilla.org-a187a46b7dd9b21798b2.html.gz"
+  }
+}

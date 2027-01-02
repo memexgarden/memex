@@ -1,0 +1,112 @@
+import { Effect } from "effect";
+import type { MemexServicesCredential } from "@app/common/features/memex-services/types";
+import { ProviderNotConfiguredError } from "@app/common/features/self-hosting/types";
+import type { MemexServicesEmbeddings } from "../../memex-services/types";
+import type {
+  OpenRouterEmbeddingDispatchResult,
+  OpenRouterEmbeddingServiceInterface,
+  EmbeddingResponse,
+} from "../types";
+import {
+  requestOpenRouterEmbeddings,
+  type EmbeddingInput,
+} from "../utils/embedding-request";
+import { createRequestAbortController } from "../utils/request-abort-controller";
+
+interface OpenRouterEmbeddingServiceDeps {
+  apiKey: string;
+  requestTimeoutMs?: number;
+  /** Embeddings billed in Memex credits, for an instance without its own key. */
+  memexServices?: MemexServicesEmbeddings;
+}
+
+export class OpenRouterEmbeddingService implements OpenRouterEmbeddingServiceInterface {
+  constructor(private readonly deps: OpenRouterEmbeddingServiceDeps) {}
+
+  hasApiKey(): boolean {
+    return Boolean(this.deps.apiKey);
+  }
+
+  supportsEmbeddings(): Effect.Effect<boolean, never> {
+    return Effect.succeed(this.hasApiKey());
+  }
+
+  private embed(
+    input: EmbeddingInput,
+    requestApiKey?: string,
+    memexServicesCredential?: MemexServicesCredential | null,
+  ): Effect.Effect<OpenRouterEmbeddingDispatchResult<number[][]>, unknown> {
+    const apiKey = requestApiKey || this.deps.apiKey;
+    const { memexServices } = this.deps;
+    // Retries belong to the OpenRouter logic, which only repeats a
+    // dropped connection.
+    return Effect.acquireUseRelease(
+      Effect.sync(() =>
+        createRequestAbortController(undefined, this.deps.requestTimeoutMs),
+      ),
+      ({ signal }) =>
+        Effect.gen(function* () {
+          let response: EmbeddingResponse;
+          if (apiKey) {
+            response = yield* requestOpenRouterEmbeddings({
+              apiKey,
+              input,
+              signal,
+            });
+          } else if (memexServices) {
+            response = yield* memexServices.requestEmbeddings(
+              memexServicesCredential ?? null,
+              input,
+              signal,
+            );
+          } else {
+            return yield* Effect.fail(
+              new ProviderNotConfiguredError("openrouter"),
+            );
+          }
+          return {
+            value: response.data.map(({ embedding }) => embedding),
+            usage: response.usage,
+            providerGenerationId:
+              response.id ?? response.usage?.provider_generation_id,
+          };
+        }),
+      ({ cleanup }) => Effect.sync(() => cleanup()),
+    );
+  }
+
+  generateEmbedding(
+    text: string,
+    apiKey?: string,
+    memexServicesCredential?: MemexServicesCredential | null,
+  ): Effect.Effect<OpenRouterEmbeddingDispatchResult<number[]>, unknown> {
+    return this.embed(text, apiKey, memexServicesCredential).pipe(
+      Effect.map((result) => ({ ...result, value: result.value[0] })),
+    );
+  }
+
+  generateEmbeddings(
+    texts: string[],
+    apiKey?: string,
+    memexServicesCredential?: MemexServicesCredential | null,
+  ): Effect.Effect<OpenRouterEmbeddingDispatchResult<number[][]>, unknown> {
+    if (texts.length === 0) return Effect.succeed({ value: [] });
+    return this.embed(texts, apiKey, memexServicesCredential);
+  }
+
+  generateImageEmbedding(
+    imageUrl: string,
+    apiKey?: string,
+    memexServicesCredential?: MemexServicesCredential | null,
+  ): Effect.Effect<OpenRouterEmbeddingDispatchResult<number[]>, unknown> {
+    return this.embed(
+      [
+        {
+          content: [{ type: "image_url", image_url: { url: imageUrl } }],
+        },
+      ],
+      apiKey,
+      memexServicesCredential,
+    ).pipe(Effect.map((result) => ({ ...result, value: result.value[0] })));
+  }
+}

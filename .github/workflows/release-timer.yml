@@ -1,0 +1,78 @@
+name: Release timer
+
+# GitHub starts scheduled workflows hours late or not at all. So a passed CI run
+# of `main` also wakes this timer. It alone starts the hourly and the daily
+# release, and it checks the last runs, so it does not matter how often it wakes.
+# See `scripts/deploy/release/release-timer.mjs`.
+on:
+  schedule:
+    - cron: "43 * * * *"
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: Start the next release
+    # Only GitHub makes the first attempt. A person who runs the timer again would
+    # start a release that counts as automatic.
+    if: >-
+      ${{
+        github.run_attempt == 1 &&
+        (github.event_name == 'schedule' ||
+        (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+      }}
+    # One job waits for the hour, and the newest later job waits behind it. The
+    # group is on the job, so a run that is skipped cannot replace the waiting one.
+    concurrency:
+      group: release-timer
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    # A release that a person starts can begin the hour again.
+    timeout-minutes: 180
+    permissions:
+      actions: write
+      contents: read
+      issues: read
+      pull-requests: read
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check out the timer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts/deploy/release
+
+      - name: Set up pinned Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Wait for an hour after the last hourly or manual release
+        id: hourly
+        run: node scripts/deploy/release/release-timer.mjs hourly
+
+      - name: Start the hourly release
+        if: ${{ steps.hourly.outputs.start == 'true' }}
+        run: gh workflow run release.yml --ref main -f cadence=hourly
+
+      # After the wait, so that a day that begins during the wait counts.
+      - name: Check whether the daily release is due
+        id: daily
+        if: ${{ !cancelled() }}
+        run: node scripts/deploy/release/release-timer.mjs daily
+
+      - name: Start the daily release
+        if: ${{ !cancelled() && steps.daily.outputs.start == 'true' }}
+        run: gh workflow run release-daily.yml --ref main

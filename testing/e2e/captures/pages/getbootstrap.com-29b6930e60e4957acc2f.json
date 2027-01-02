@@ -1,0 +1,26 @@
+{
+  "provenance": {
+    "source": "https://getbootstrap.com/docs/5.3/assets/_slug_.ZhhCqGDD.css",
+    "provider": "getbootstrap.com",
+    "capturedAt": "2026-12-27T17:38:46.638Z",
+    "license": "https://opensource.org/license/mit",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://getbootstrap.com/docs/5.3/assets/_slug_.ZhhCqGDD.css",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-type": "text/css; charset=utf-8",
+      "last-modified": "Mon, 23 Nov 2026 22:02:47 GMT"
+    },
+    "gzipBodyFile": "getbootstrap.com-29b6930e60e4957acc2f.css.gz"
+  }
+}

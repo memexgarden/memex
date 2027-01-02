@@ -1,0 +1,25 @@
+{
+  "provenance": {
+    "source": "https://developer.mozilla.org/static/client/styles-baseline-indicator.dcd17e42ea043f53.css",
+    "provider": "developer.mozilla.org",
+    "capturedAt": "2026-12-27T17:40:05.774Z",
+    "license": "https://www.mozilla.org/MPL/2.0/",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://developer.mozilla.org/static/client/styles-baseline-indicator.dcd17e42ea043f53.css",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/css",
+      "last-modified": "Fri, 04 Sep 2026 01:15:52 GMT"
+    },
+    "gzipBodyFile": "developer.mozilla.org-cb897417bcfa64c4b491.css.gz"
+  }
+}

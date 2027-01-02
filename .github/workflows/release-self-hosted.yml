@@ -1,0 +1,174 @@
+name: Prepare self-hosted release
+on:
+  workflow_call:
+    secrets:
+      MEMEX_SIGNING_PRIVATE_KEY:
+        required: false
+    outputs:
+      tag:
+        value: ${{ jobs.package.outputs.tag }}
+      digest:
+        value: ${{ jobs.package.outputs.digest }}
+    inputs:
+      sha:
+        required: true
+        type: string
+      rehearsal:
+        required: true
+        type: boolean
+      hash:
+        type: string
+        default: rehearsal
+      previous:
+        required: true
+        type: boolean
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
+      digest: ${{ steps.identity.outputs.digest }}
+    environment: ${{ inputs.rehearsal && 'self-hosted-rehearsal' || 'self-hosted-signing' }}
+    timeout-minutes: 45
+    env:
+      MEMEX_RELEASE_MANIFEST_URL: https://memex.garden/self-hosted-stable.json
+      MEMEX_RELEASE_NOTES_URL: https://github.com/${{ github.repository }}/commit/${{ inputs.sha }}
+      MEMEX_RELEASE_KEY_ID: ${{ vars.MEMEX_RELEASE_KEY_ID }}
+      MEMEX_RELEASE_PUBLIC_KEY: ${{ vars.MEMEX_RELEASE_PUBLIC_KEY }}
+      MEMEX_MIN_EXTENSION_VERSION: ${{ vars.MEMEX_MIN_EXTENSION_VERSION }}
+      MEMEX_RECOMMENDED_EXTENSION_VERSION: ${{ vars.MEMEX_RECOMMENDED_EXTENSION_VERSION }}
+      MEMEX_SCHEMA_VERSION: ${{ vars.MEMEX_SCHEMA_VERSION }}
+      NATIVE_HASH: ${{ inputs.hash }}
+      REHEARSAL: ${{ inputs.rehearsal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Version and build the native runtime in an isolated checkout
+        run: |
+          node scripts/deploy/release/set-release-versions.mjs --targets extension
+          pnpm run build:self-hosted
+      - name: Prepare the unsigned archive and verify a clean extraction
+        env:
+          PREVIOUS: ${{ inputs.previous }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export MEMEX_SIGNING_PRIVATE_KEY_FILE="$RUNNER_TEMP/release.key"
+          export MEMEX_RELEASE_PUBLIC_KEY_FILE="$RUNNER_TEMP/release.pub"
+          version=$(node -p "require('./config/release-version.json').version")
+          if [ "$REHEARSAL" = true ]; then
+            openssl genpkey -algorithm ED25519 -out "$MEMEX_SIGNING_PRIVATE_KEY_FILE"
+            openssl pkey -in "$MEMEX_SIGNING_PRIVATE_KEY_FILE" -pubout -out "$MEMEX_RELEASE_PUBLIC_KEY_FILE"
+            export MEMEX_RELEASE_KEY_ID=rehearsal MEMEX_SCHEMA_VERSION=0
+            export MEMEX_MIN_EXTENSION_VERSION="$version" MEMEX_RECOMMENDED_EXTENSION_VERSION="$version"
+          else
+            : "${MEMEX_RELEASE_PUBLIC_KEY:?}" "${MEMEX_RELEASE_KEY_ID:?}" "${MEMEX_SCHEMA_VERSION:?}"
+            printf '%s\n' "$MEMEX_RELEASE_PUBLIC_KEY" > "$MEMEX_RELEASE_PUBLIC_KEY_FILE"
+            export MEMEX_PREVIOUS_RELEASES_FILE="$RUNNER_TEMP/previous.json"
+            node scripts/deploy/release/self-hosted.mjs previous
+            if [ ! -f "$MEMEX_PREVIOUS_RELEASES_FILE" ]; then unset MEMEX_PREVIOUS_RELEASES_FILE; fi
+          fi
+          umask 022
+          chmod 644 "$MEMEX_RELEASE_PUBLIC_KEY_FILE"
+          export MEMEX_SIGNING_KEY_ID="$MEMEX_RELEASE_KEY_ID"
+          tag="self-hosted-$version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$NATIVE_HASH"
+          export MEMEX_BUNDLE_DOWNLOAD_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/bundle.tar.gz"
+          echo "$tag" > "$RUNNER_TEMP/native-tag"
+          pnpm run release:self-hosted --push --local-only --skip-runtime-build --prepare-only
+          mkdir candidate
+          cp "dist/release/self-hosting/memex-self-hosted-$version.tar.gz" candidate/bundle.tar.gz
+          mkdir clean
+          tar -xzf candidate/bundle.tar.gz -C clean
+          (cd clean/bundle && sha256sum --check --quiet SHA256SUMS)
+      - name: Sign the verified candidate
+        env:
+          PRIVATE_KEY: ${{ !inputs.rehearsal && secrets.MEMEX_SIGNING_PRIVATE_KEY || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export MEMEX_SIGNING_PRIVATE_KEY_FILE="$RUNNER_TEMP/release.key"
+          trap 'rm -f "$MEMEX_SIGNING_PRIVATE_KEY_FILE"' EXIT
+          if [ "$REHEARSAL" = true ]; then
+            export MEMEX_SIGNING_KEY_ID=rehearsal
+          else
+            export MEMEX_SIGNING_KEY_ID="$MEMEX_RELEASE_KEY_ID"
+            printf '%s\n' "${PRIVATE_KEY:?}" > "$MEMEX_SIGNING_PRIVATE_KEY_FILE"
+          fi
+          unset PRIVATE_KEY
+          node scripts/build-tools/sign-self-hosted-document.mjs dist/release/self-hosting/release-manifest-payload.json candidate/release-manifest.json
+      - name: Verify the signature and identify the signed archive
+        id: identity
+        run: |
+          echo "tag=$(cat "$RUNNER_TEMP/native-tag")" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum candidate/bundle.tar.gz | cut -d " " -f1)" >> "$GITHUB_OUTPUT"
+          if [ "$REHEARSAL" = true ]; then export MEMEX_RELEASE_KEY_ID=rehearsal; fi
+          MEMEX_RELEASE_PUBLIC_KEY="$(cat "$RUNNER_TEMP/release.pub")"
+          export MEMEX_RELEASE_PUBLIC_KEY
+          node scripts/deploy/release/self-hosted.mjs verify-candidate
+          sha256sum candidate/* >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-candidate
+          path: candidate/
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+
+  install:
+    name: Install ${{ matrix.runner }} ${{ needs.package.outputs.digest }}
+    needs: package
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-candidate
+      - name: Verify the extracted release and start it on loopback
+        env:
+          DIGEST: ${{ needs.package.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "$DIGEST  bundle.tar.gz" | sha256sum --check
+          # The installer rejects writable ancestors such as /opt on GitHub runners.
+          sudo mkdir -p /srv/memex
+          sudo tar --no-same-owner --no-same-permissions -xzf bundle.tar.gz -C /srv/memex
+          sudo ln -s /srv/memex/bundle /srv/memex/current
+          cd /srv/memex/current
+          sha256sum --check --quiet SHA256SUMS
+          sudo ./install.sh --no-browser --url http://localhost:8088
+          curl -fsS --max-time 30 http://localhost:8088/readyz
+
+  docker-test:
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: native-candidate
+      - name: Start and recreate the container
+        env:
+          DIGEST: ${{ needs.package.outputs.digest }}
+          MEMEX_IMAGE: memex:candidate
+        run: |
+          echo "$DIGEST  bundle.tar.gz" | sha256sum --check
+          tar -xzf bundle.tar.gz
+          docker build --build-context release=bundle -t "$MEMEX_IMAGE" client/touchpoints/self-hosting/docker
+          bash client/touchpoints/self-hosting/docker/smoke.sh

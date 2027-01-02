@@ -1,0 +1,51 @@
+name: Memex draft checks
+
+# Only ci.yml can supply the full Draft CI evidence for shipping.
+on:
+  pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        converted_to_draft,
+        labeled,
+        ready_for_review,
+      ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memex-draft-${{ github.event.action == 'labeled' && github.event.label.name != 'remote-babysit' && github.run_id || github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  project:
+    name: Memex source checks
+    if: ${{ github.event.action != 'labeled' && github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'remote-babysit') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node, pnpm, and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-cache: "false"
+
+      - name: Check file sizes
+        run: pnpm run check:touched-file-size
+
+      - name: Check UI changes across the pull request
+        run: pnpm run check:ui
+
+      - name: Validate source files changed in this revision
+        env:
+          DRAFT_PREVIOUS_HEAD: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
+          DRAFT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/draft-checks.ts

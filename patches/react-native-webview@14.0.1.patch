@@ -1,0 +1,118 @@
+diff --git a/index.d.ts b/index.d.ts
+index 10b9c145b920a6a2ba1fb09bd72150328fafe211..626a67a3d6aca587ee9e74a52b799a2c50b4c52b 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -5,7 +5,7 @@ export { FileDownload, WebViewMessageEvent, WebViewNavigation } from './lib/WebV
+ 
+ export type WebViewProps = IOSWebViewProps & AndroidWebViewProps & WindowsWebViewProps;
+ 
+-declare class WebView<P = undefined> extends Component<WebViewProps & P> {
++declare class WebView<P = {}> extends Component<WebViewProps & P> {
+   /**
+    * Go back one page in the webview's history.
+    */
+diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
+--- a/apple/RNCWebViewImpl.m
++++ b/apple/RNCWebViewImpl.m
+@@ -102,2 +102,11 @@
+     [super buildMenuWithBuilder:builder];
++    // WebKit adds actions such as Copy Link with Highlight outside the
++    // standard edit groups. Keep the selection and its handles intact.
++    if (builder.system == UIMenuSystem.contextSystem &&
++        [self.suppressMenuItems containsObject:@"selection"]) {
++      [builder replaceChildrenOfMenuForIdentifier:UIMenuRoot
++                               fromChildrenBlock:^NSArray<UIMenuElement *> *(NSArray<UIMenuElement *> *children) {
++        return @[];
++      }];
++    }
+ }
+@@ -909,2 +918,15 @@
+     _webView.suppressMenuItems = suppressMenuItems;
++    if (@available(iOS 16.0, *)) {
++      if ([suppressMenuItems containsObject:@"selection"]) {
++        // A menu that WebKit presented on a later selection can cover a sheet.
++        for (UIView *view in _webView.scrollView.subviews) {
++          if (!view.isFirstResponder) continue;
++          for (id interaction in view.interactions) {
++            if ([interaction isKindOfClass:UIEditMenuInteraction.class]) {
++              [interaction dismissMenu];
++            }
++          }
++        }
++      }
++    }
+ }
+diff --git a/lib/WebViewTypes.d.ts b/lib/WebViewTypes.d.ts
+--- a/lib/WebViewTypes.d.ts
++++ b/lib/WebViewTypes.d.ts
+@@ -150,3 +150,3 @@
+ }
+-export declare type SuppressMenuItem = 'cut' | 'copy' | 'paste' | 'replace' | 'bold' | 'italic' | 'underline' | 'select' | 'selectAll' | 'translate' | 'lookup' | 'share';
++export declare type SuppressMenuItem = 'selection' | 'cut' | 'copy' | 'paste' | 'replace' | 'bold' | 'italic' | 'underline' | 'select' | 'selectAll' | 'translate' | 'lookup' | 'share';
+ export type WebViewSource = WebViewSourceUri | WebViewSourceHtml;
+diff --git a/src/WebViewTypes.ts b/src/WebViewTypes.ts
+--- a/src/WebViewTypes.ts
++++ b/src/WebViewTypes.ts
+@@ -229,2 +229,3 @@
+ export declare type SuppressMenuItem =
++  | 'selection'
+   | 'cut'
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -150,5 +150,7 @@
+     List<Map<String, String>> menuCustomItems;
+-
++    private @Nullable ActionMode activeSelection;
++
+     public void setMenuCustomItems(List<Map<String, String>> menuCustomItems) {
+       this.menuCustomItems = menuCustomItems;
++      if (activeSelection != null) activeSelection.invalidate();
+     }
+@@ -157,9 +159,14 @@
+     public ActionMode startActionMode(ActionMode.Callback callback, int type) {
+-      if(menuCustomItems == null ){
+-        return super.startActionMode(callback, type);
+-      }
+-
+       return super.startActionMode(new ActionMode.Callback2() {
++        private boolean systemMenu;
++
+         @Override
+         public boolean onCreateActionMode(ActionMode mode, Menu menu) {
++          // A selection that starts with the native menu can be hidden by the reader later.
++          if (menuCustomItems == null || menuCustomItems.isEmpty()) {
++            systemMenu = menuCustomItems == null;
++            if (systemMenu && !callback.onCreateActionMode(mode, menu)) return false;
++            activeSelection = mode;
++            return true;
++          }
+           for (int i = 0; i < menuCustomItems.size(); i++) {
+@@ -172,3 +179,13 @@
+         public boolean onPrepareActionMode(ActionMode actionMode, Menu menu) {
+-          return false;
++          if (actionMode != activeSelection) return false;
++          if (menuCustomItems != null) {
++            if (!systemMenu) return false;
++            menu.clear();
++            systemMenu = false;
++            return true;
++          }
++          if (systemMenu) return callback.onPrepareActionMode(actionMode, menu);
++          systemMenu = callback.onCreateActionMode(actionMode, menu);
++          if (systemMenu) callback.onPrepareActionMode(actionMode, menu);
++          return systemMenu;
+         }
+@@ -177,2 +194,4 @@
+         public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
++          if (systemMenu) return callback.onActionItemClicked(mode, item);
++          if (mode == activeSelection) return false;
+           WritableMap wMap = Arguments.createMap();
+@@ -201,3 +220,6 @@
+         public void onDestroyActionMode(ActionMode mode) {
+-          mode = null;
++          if (mode == activeSelection) {
++            activeSelection = null;
++            callback.onDestroyActionMode(mode);
++          }
+         }

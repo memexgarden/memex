@@ -1,0 +1,26 @@
+{
+  "provenance": {
+    "source": "https://en.wikipedia.org/w/index.php?oldid=1391790020",
+    "provider": "en.wikipedia.org",
+    "capturedAt": "2026-12-27T14:34:30.667Z",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "redactions": ["Only public content and redirect headers retained"]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://en.wikipedia.org/wiki/Chlorophyll",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-language": "en",
+      "content-type": "text/html; charset=UTF-8",
+      "last-modified": "Sat, 26 Dec 2026 19:14:36 GMT"
+    },
+    "gzipBodyFile": "en.wikipedia.org-Chlorophyll.html.gz"
+  }
+}

@@ -1,0 +1,7 @@
+services:
+  memex:
+    environment:
+      MEMEX_DOCKER_INGRESS: direct
+    ports: !override
+      - "80:80"
+      - "443:443"

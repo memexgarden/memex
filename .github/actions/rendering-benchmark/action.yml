@@ -1,0 +1,108 @@
+name: Rendering benchmark
+description: Measures dashboard rendering and saves evidence when hosted runs are enabled and a rendering input changed.
+inputs:
+  base-ref:
+    description: Base git ref or commit to compare rendering inputs against (defaults to PR base or origin HEAD).
+    required: false
+    default: ""
+  first-run:
+    description: Measure and report without a baseline comparison when no earlier successful scheduled run exists.
+    required: false
+    default: "false"
+  force:
+    description: Measure even when no rendering input changed since base-ref.
+    required: false
+    default: "false"
+  fail-on-review:
+    description: Fail the action when any compared metric exceeds the regression threshold.
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Set up the pinned Node
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version-file: .nvmrc
+
+    # This step needs no install. It compares the branch with its merge base
+    # (or inputs.base-ref on scheduled main runs).
+    - name: Decide whether the benchmark runs
+      id: plan
+      shell: bash
+      env:
+        BASE_REF: ${{ inputs.base-ref }}
+        FIRST_RUN: ${{ inputs.first-run }}
+        FORCE_RUN: ${{ inputs.force }}
+      run: |
+        if [ "$FORCE_RUN" = "true" ] || [ "$FIRST_RUN" = "true" ]; then
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        else
+          if [ -n "$BASE_REF" ]; then
+            export PROJECT_PUBLISH_ROOT="$PWD"
+            export PROJECT_PUBLISH_BASE="$BASE_REF"
+          fi
+          node testing/performance/check.mjs --plan-hosted
+        fi
+
+    - name: Set up pnpm and install dependencies
+      if: ${{ steps.plan.outputs.run == 'true' }}
+      uses: ./.github/actions/setup-ci-deps
+      with:
+        save-cache: "false"
+
+    # Reuse main's React Compiler Babel cache so the benchmark bundle skips
+    # recompiling unchanged modules.
+    - name: Restore the React Compiler results of main
+      if: ${{ steps.plan.outputs.run == 'true' && github.run_attempt == 1 }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.cache/react-compiler-babel
+        key: react-compiler-${{ runner.os }}-${{ runner.arch }}-benchmark-${{ github.event.pull_request.head.sha || github.sha }}
+        restore-keys: |
+          react-compiler-${{ runner.os }}-${{ runner.arch }}-
+
+    # The Chromium of the root `playwright` package, which the baseline names.
+    # `test:browser:install` installs the one of the browser tests.
+    - name: Install the browser
+      if: ${{ steps.plan.outputs.run == 'true' }}
+      shell: bash
+      run: pnpm exec playwright install --only-shell chromium
+
+    - name: Run the benchmark
+      if: ${{ steps.plan.outputs.run == 'true' && inputs.force != 'true' && inputs.first-run != 'true' }}
+      shell: bash
+      env:
+        PROJECT_PUBLISH_ROOT: ${{ inputs.base-ref != '' && github.workspace || '' }}
+        PROJECT_PUBLISH_BASE: ${{ inputs.base-ref }}
+      run: node testing/performance/check.mjs --hosted
+
+    - name: Run the benchmark (forced or first run)
+      if: ${{ steps.plan.outputs.run == 'true' && (inputs.force == 'true' || inputs.first-run == 'true') }}
+      shell: bash
+      run: node testing/performance/check.mjs --fresh
+
+    - name: Keep the evidence
+      if: ${{ always() && steps.plan.outputs.run == 'true' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: render-benchmark-${{ github.event.pull_request.head.sha || github.sha }}
+        path: .cache/render-benchmark/passed.json
+        include-hidden-files: true
+        if-no-files-found: ignore
+
+    - name: Write benchmark summary and check regressions
+      if: ${{ inputs.fail-on-review == 'true' || steps.plan.outputs.run == 'true' }}
+      shell: bash
+      env:
+        BASE_REF: ${{ inputs.base-ref }}
+        BENCHMARK_RAN: ${{ steps.plan.outputs.run }}
+        FAIL_ON_REVIEW: ${{ inputs.fail-on-review }}
+        FIRST_RUN: ${{ inputs.first-run }}
+      run: |
+        args=(--report-summary)
+        if [ -n "$BASE_REF" ]; then args+=(--base "$BASE_REF"); fi
+        if [ "$FIRST_RUN" = "true" ]; then args+=(--first-run); fi
+        if [ "$BENCHMARK_RAN" != "true" ]; then args+=(--skipped); fi
+        if [ "$FAIL_ON_REVIEW" = "true" ]; then args+=(--fail-on-review); fi
+        node scripts/dev/publication-performance.mjs "${args[@]}"

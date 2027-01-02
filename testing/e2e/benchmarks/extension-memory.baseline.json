@@ -1,0 +1,222 @@
+{
+  "rounds": 3,
+  "bareTab": {
+    "jsHeap": 2860920,
+    "browserObjects": 320984,
+    "footprint": 22857728,
+    "elements": 12
+  },
+  "background": 10325396,
+  "pages": {
+    "Ordinary page": {
+      "rest": {
+        "jsHeap": 257872,
+        "browserObjects": 10728,
+        "footprint": 2113536,
+        "elements": 0
+      },
+      "open": {
+        "jsHeap": 11097776,
+        "browserObjects": 2216936,
+        "footprint": 52346880,
+        "elements": 224
+      },
+      "closed": {
+        "jsHeap": 12957468,
+        "browserObjects": 2574272,
+        "footprint": 58228736,
+        "elements": 287
+      },
+      "firstUseMs": 327
+    },
+    "YouTube home": {
+      "rest": {
+        "jsHeap": 258016,
+        "browserObjects": 10728,
+        "footprint": 1900544,
+        "elements": 0
+      },
+      "open": {
+        "jsHeap": 11171404,
+        "browserObjects": 2250168,
+        "footprint": 52133888,
+        "elements": 234
+      },
+      "closed": {
+        "jsHeap": 13035128,
+        "browserObjects": 2614968,
+        "footprint": 57704448,
+        "elements": 297
+      },
+      "firstUseMs": 252
+    },
+    "YouTube video": {
+      "rest": {
+        "jsHeap": 4563636,
+        "browserObjects": 1067480,
+        "footprint": 23166976,
+        "elements": 323
+      },
+      "open": {
+        "jsHeap": 14526192,
+        "browserObjects": 3144712,
+        "footprint": 59965440,
+        "elements": 568
+      },
+      "closed": {
+        "jsHeap": 14857468,
+        "browserObjects": 3616200,
+        "footprint": 64012288,
+        "elements": 560
+      },
+      "firstUseMs": 358
+    },
+    "X": {
+      "rest": {
+        "jsHeap": 383340,
+        "browserObjects": 34256,
+        "footprint": 3964928,
+        "elements": 0
+      },
+      "open": {
+        "jsHeap": 11450492,
+        "browserObjects": 2312984,
+        "footprint": 58130432,
+        "elements": 233
+      },
+      "closed": {
+        "jsHeap": 13325008,
+        "browserObjects": 2790576,
+        "footprint": 57999360,
+        "elements": 295
+      },
+      "firstUseMs": 282
+    },
+    "Reddit": {
+      "rest": {
+        "jsHeap": 418464,
+        "browserObjects": 47392,
+        "footprint": 3964928,
+        "elements": 2
+      },
+      "open": {
+        "jsHeap": 11272076,
+        "browserObjects": 2319512,
+        "footprint": 55623680,
+        "elements": 235
+      },
+      "closed": {
+        "jsHeap": 13307288,
+        "browserObjects": 2663816,
+        "footprint": 56983552,
+        "elements": 297
+      },
+      "firstUseMs": 275
+    },
+    "LinkedIn": {
+      "rest": {
+        "jsHeap": 424312,
+        "browserObjects": 40104,
+        "footprint": 3440640,
+        "elements": 0
+      },
+      "open": {
+        "jsHeap": 11326032,
+        "browserObjects": 2308616,
+        "footprint": 54755328,
+        "elements": 233
+      },
+      "closed": {
+        "jsHeap": 13230516,
+        "browserObjects": 2643512,
+        "footprint": 56999936,
+        "elements": 295
+      },
+      "firstUseMs": 273
+    },
+    "Facebook": {
+      "rest": {
+        "jsHeap": 385692,
+        "browserObjects": 35464,
+        "footprint": 3801088,
+        "elements": 0
+      },
+      "open": {
+        "jsHeap": 11245784,
+        "browserObjects": 2307392,
+        "footprint": 58556416,
+        "elements": 233
+      },
+      "closed": {
+        "jsHeap": 13252656,
+        "browserObjects": 2647544,
+        "footprint": 60080128,
+        "elements": 295
+      },
+      "firstUseMs": 269
+    },
+    "Instagram": {
+      "rest": {
+        "jsHeap": 431256,
+        "browserObjects": 49216,
+        "footprint": 2506752,
+        "elements": 2
+      },
+      "open": {
+        "jsHeap": 11452208,
+        "browserObjects": 2315344,
+        "footprint": 54476800,
+        "elements": 235
+      },
+      "closed": {
+        "jsHeap": 13333484,
+        "browserObjects": 2651680,
+        "footprint": 60063744,
+        "elements": 297
+      },
+      "firstUseMs": 254
+    },
+    "TikTok": {
+      "rest": {
+        "jsHeap": 389172,
+        "browserObjects": 36872,
+        "footprint": 3112960,
+        "elements": 0
+      },
+      "open": {
+        "jsHeap": 11222448,
+        "browserObjects": 2301160,
+        "footprint": 56262656,
+        "elements": 233
+      },
+      "closed": {
+        "jsHeap": 13122440,
+        "browserObjects": 2641480,
+        "footprint": 57737216,
+        "elements": 295
+      },
+      "firstUseMs": 270
+    },
+    "arXiv": {
+      "rest": {
+        "jsHeap": 352280,
+        "browserObjects": 28968,
+        "footprint": 3768320,
+        "elements": 0
+      },
+      "open": {
+        "jsHeap": 11259940,
+        "browserObjects": 2314904,
+        "footprint": 58114048,
+        "elements": 228
+      },
+      "closed": {
+        "jsHeap": 13245948,
+        "browserObjects": 2685552,
+        "footprint": 59817984,
+        "elements": 291
+      },
+      "firstUseMs": 276
+    }
+  }
+}

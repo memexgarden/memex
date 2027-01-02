@@ -1,0 +1,852 @@
+# Memex self-hosting release specification
+
+Status: implementation release candidate; not yet a public production release.
+
+See [installation and custom domains](../../../README.md#self-hosting).
+
+Self-hosting is free. Use the official Chrome Web Store extension with any
+installation. Local development, Docker Compose, Linux with systemd and
+Railway with Railpack use the same launcher, pinned programs and settings.
+Memex ships Node 24 bundles and web assets. Each target installs production
+packages from the frozen lockfile. Docker does this during the image build.
+The supported server targets exclude macOS.
+
+## Resolved product decisions
+
+- Ship one official Chrome Web Store extension. Do not create customer-specific
+  extension builds.
+- Let the extension select hosted Memex or any validated self-hosted instance.
+- Check that the browser allows access to the exact origins learned from
+  instance discovery. Connecting asks for no access.
+- Do not use `externally_connectable` for pairing. Do not make
+  `chrome.identity` or `chrome.scripting` part of the self-hosted auth flow.
+- Connect the extension from the instance's sign-in page. The person accepts a
+  server that is not active. Use an isolated-world content-script bridge,
+  pending local state, and a server-side one-time code exchange.
+- Standardize hosted, self-hosted, and local-development clients on a
+  path-routed public origin. The former API, image, media, transcription, and
+  viewer-proxy service subdomains are unsupported; no compatibility aliases or
+  client fallback paths remain.
+- Require ordinary DNS and HTTPS as the default server deployment. Cloudflare
+  Tunnel, Tailscale Funnel, and similar products are optional networking
+  choices, not Memex dependencies.
+- Package the dashboard, auth, pairing, and admin web routes inside the
+  self-hosted stack.
+- Keep the infrastructure open and Memex application behavior closed.
+- Run the same programs, pinned binary versions, scripts, and configs in every
+  environment via `server/launcher/`. Docker is optional.
+- Install production `node_modules` on the target host from the pinned
+  lockfiles (`pnpm install --frozen-lockfile --prod`), matching Railway builds,
+  rather than shipping platform-specific `node_modules` inside release tarballs.
+- Support local disk and S3-compatible storage in V1 through VersityGW.
+- Treat obfuscation as reverse-engineering friction, not cryptographic secrecy.
+- Defer cross-instance collaboration until the single-instance product is
+  stable.
+
+## Product boundary
+
+### Supported V1 environments
+
+- Debian or Ubuntu (`amd64` or `arm64`) with `systemd`, on a VPS or at home.
+- Railway with a provider-assigned or custom HTTPS domain.
+- [Docker Compose](../../../README.md#docker-compose) on AMD64 and ARM64 Linux servers.
+
+### User success path
+
+1. Run `curl -fsSL https://memex.garden/install.sh | sh` on Linux or give
+   it to your agent.
+2. Open the private setup link. For unattended installs, retrieve it with
+   `sudo /opt/memex/current/bin/memex setup` over SSH. Create the admin
+   account and choose sign-up providers, AI and social settings.
+3. Sign in on the instance in the browser with the extension and accept the
+   connection. Memex offers updates as signed releases appear.
+
+### V1 non-goals
+
+- No monorepo clone, source build, manual `.env` editing, or custom extension is
+  required for an end user.
+- No Docker or Kubernetes requirement.
+- No Cloudflare account or Cloudflare runtime dependency.
+- No database administration UI in the stack.
+- No arbitrary third-party server plugins in the supported product stack.
+- No compatibility promise for user-modified release bundles or unit files.
+- No macOS local-hosting support commitment in V1.
+- No cross-instance identity, search, sharing, or collaboration in V1.
+
+## Public URL contract
+
+The canonical origin is `https://memex.example.com`. All browser-visible
+services live under it:
+
+```text
+https://memex.example.com/
+https://memex.example.com/dashboard
+https://memex.example.com/auth
+https://memex.example.com/admin
+https://memex.example.com/api/*
+https://memex.example.com/api/v1/functions/*
+https://memex.example.com/api/v1/auth/*
+https://memex.example.com/api/v1/rest/*
+https://memex.example.com/api/v1/realtime/*
+https://memex.example.com/api/v1/storage/*
+https://memex.example.com/media/*
+https://memex.example.com/api/provider/*
+https://memex.example.com/api/transcription/*
+https://memex.example.com/api/proxy?url=*
+https://memex.example.com/.well-known/mem
+```
+
+The single-origin shape removes per-service CORS, cookie, extension permission,
+and DNS setup branches. Discovery advertises every typed service URL, but V1
+requires each URL to resolve to this canonical origin and path contract.
+
+Hosted Memex uses the same Node-owned contract. Cloudflare forwards dynamic
+requests without rewriting them, while the Node gateway owns API, Functions,
+Auth, REST, Realtime, Storage, media, viewer-proxy, discovery, and runtime
+dispatch. Local and self-hosted deployments use the same gateway behavior.
+
+### DNS and TLS
+
+For public access, forward TCP ports 80 and 443 to Caddy. It obtains and
+renews certificates for public hostnames and IPs. Only a custom domain
+needs your own A or AAAA records. See [adding a domain](../../../README.md#optional-custom-domain).
+
+Only Caddy faces the internet. It forwards requests unchanged to the Node
+gateway. Other services bind to loopback or Railway private addresses.
+Railway terminates TLS and forwards to Caddy on port 8080. For a private
+instance, use localhost or a tunnel reachable from the browser.
+
+## Runtime architecture
+
+```mermaid
+flowchart LR
+    Browser["Web app / mobile web view"] --> Caddy["Caddy: one public origin"]
+    Extension["Official Chrome extension"] --> Caddy
+    Caddy --> Server["Memex server"]
+    Server --> Gateway["Memex rest-gateway (Caddy)"]
+    Server --> Provider["Provider runtime (optional)"]
+    Server --> Postgres["PostgreSQL 17"]
+    Server --> Storage["Memex storage gateway"]
+    Storage --> VersityGW["VersityGW (POSIX or external S3)"]
+    Server --> Workers["Background jobs and media API"]
+    Gateway --> Auth["Memex Auth"]
+    Gateway --> Rest["PostgREST / Realtime / Storage"]
+    Ops["Operations runner"] --> Launcher["server/launcher + systemd / Railway API"]
+    Ops --> Postgres
+```
+
+### Infrastructure layer
+
+`server/launcher/` is the single source of truth for every service, pinned
+binary version, script, and configuration. Hosted Railway services (via
+Railpack), self-hosted Linux VPS installs (`systemd` units generated by
+`server/launcher/systemd.mjs`), and local development (`pnpm dev` /
+`.cache/native-backend`) all run the exact same programs:
+
+- `postgres`: pinned PostgreSQL 17 with `pgvector`, `pg_cron`, `pg_repack`,
+  and `wal2json` (plus `pgbackrest` 2.60.1 from the official PGDG apt repo on
+  Linux VPSs and Railway). Runs with `wal_level=logical`, `pg_cron` preloaded,
+  and `cron.database_name=postgres`.
+- `realtime`: pinned Realtime runtime. Connects as `memex_realtime`,
+  creates `_realtime` and `realtime` schemas and API roles, and applies its
+  migrations.
+- `migrate`: applies `server/database/migrations` after Realtime is healthy,
+  then grants `memex_auth_service` and `authenticator` their logins
+  (`MEMEX_AUTH_DATABASE_PASSWORD`, `MEMEX_REST_DATABASE_PASSWORD`).
+- `postgrest`: pinned PostgREST binary logged in as `authenticator`, exposing
+  the `public` schema.
+- `object-storage`: pinned VersityGW binary providing a uniform S3-compatible
+  endpoint backed by either a local POSIX directory (`posix`) or an external
+  S3 bucket (`s3`). On Railway, VersityGW automatically detects Railway bucket
+  variables when explicit `MEMEX_OBJECT_STORAGE_S3_*` settings are not set,
+  and binds dual-stack IPv6/IPv4 for `.railway.internal`.
+- `core` (one always-on Node process hosting `auth`, `storage-gateway`,
+  `functions-always-on`, `functions-serverless`, and `server` on their existing
+  ports, with lazy module/function loading), `workers` (with pinned `ffmpeg`),
+  `provider-runtime`, `gateway` (Caddy), `qdrant`, and `public-proxy`
+  (Railway Caddy edge).
+
+The storage gateway reaches VersityGW (or an external S3 store directly)
+through `MEMEX_S3_ENDPOINT`, `MEMEX_S3_REGION`, `MEMEX_S3_BUCKET`,
+`MEMEX_S3_ACCESS_KEY_ID`, `MEMEX_S3_SECRET_ACCESS_KEY`, and
+`MEMEX_S3_FORCE_PATH_STYLE`.
+
+The migration runner refuses a database migrated before the 2026-11-27
+baseline. Build a new database from the migrations and copy its data.
+
+`migrate-from-compose` moves a Compose installation with the 2026-12-17
+baseline or all migrations before it. It stops services that can write and
+restarts them after a failure. With `--source-db-url`, `--read-only-source` or
+`--skip-compose-down`, stop them yourself and pass `--writers-stopped`.
+
+When an update takes a pre-update backup, the operations runner saves an
+encrypted archive under its state directory for manual recovery.
+
+On Railway, the `migrate` service runs launcher `prepare` to apply migrations
+and provision database logins, without a backup or an automatic restore. An
+error fails the deployment.
+
+Point-in-time recovery uses `pgbackrest`, managed by
+`server/launcher/backup.mjs`. Set `MEMEX_PITR_MODE=archive` with an S3
+repository (`MEMEX_PITR_S3_ENDPOINT`, `PGBACKREST_REPO1_S3_*`) to archive WAL
+continuously and take weekly full backups;
+`MEMEX_PITR_MODE=restore` starts a restored cluster as a standby.
+
+### Closed Memex runtime bundle
+
+`scripts/build-tools/build-self-hosted-runtime.mjs` packages the production
+Node 24 bundles and app-only web bundle into the release tarball, launched via
+`server/launcher/cli.mjs` across these services:
+
+- `server`: public Memex HTTP server and static web app.
+- `migrate`: schema migrations.
+- `workers`: background jobs, transcription, and image conversion (using
+  pinned `ffmpeg`) in one always-on Node process.
+- `provider-runtime`: local/provider CLI execution.
+
+Production `node_modules` are not shipped per platform inside the release
+tarball. Instead, `install.sh` / `server/launcher/installer.mjs` installs them
+on the target from the shipped pinned lockfiles using
+`pnpm install --frozen-lockfile --prod` (matching Railway Railpack builds).
+
+The build is bundled, minified, stripped of source maps and legal-comment
+payloads. When obfuscation is enabled, browser assets receive a more
+conservative obfuscation preset so they remain executable across browsers.
+
+All registered backend functions are dispatched through the Node server at
+`/api/v1/functions/:name`, including stream functions. The server reproduces the
+Edge wrapper's CORS, auth, service-auth, request-size, dependency, and error
+behavior rather than shipping readable Edge Function business logic.
+
+### Optional profiles
+
+- `agents`: enables the provider runtime service and its persistent workspace
+  directory.
+
+Setup preserves the media feature setting and configures a shared media token
+for the server and workers.
+
+### Operations controller
+
+The CLI uses `ops/runner.mjs` for backups, restores and updates. The server
+runs it for Settings backups. On Linux, `memex-operations.path` starts it
+as the service user for queued presets and updates. The pgBackRest timer
+handles scheduled database backups.
+
+Only root and the service group can use `/run/memex-admin.sock`. The helper
+accepts restarts, built-in presets and updates signed with the installed
+release key. Keep Node and the release tree under root ownership.
+Check `journalctl -u memex-operations.service -u 'memex-admin@*'` for errors.
+
+Railway updates use `ops/railway-adapter.mjs` with an environment-scoped token.
+
+## Repository ownership
+
+- `common/src/features/self-hosting/`: discovery, profile, pairing, compatibility,
+  provider, and release schemas.
+- `server/launcher/`: native binary installer, config, preparation, supervision,
+  `systemd` unit generator, pgBackRest backup helper, and legacy data migration.
+- `server/src/features/self-hosting/`: server, function dispatcher, static web,
+  admin, diagnostics, and release runtimes.
+- `server/src/features/social-content/`: provider-neutral social acquisition
+  service and adapters.
+- `client/src/features/self-hosting/`: extension profiles, pairing bridge,
+  compatibility UI signaling, update coordinator, and the pairing and admin web
+  screens.
+- `client/touchpoints/self-hosting/railway/`: native Railpack IaC runner
+  (`railway.ts`, `deploy.sh`, `preflight.mjs`).
+- `client/touchpoints/self-hosting/setup/`: `configure.mjs`, which writes the instance env file for the installer.
+- `client/touchpoints/self-hosting/proxy/`: Caddy routing and redacted access logging.
+- `client/touchpoints/self-hosting/ops/`: update, backup, restore, retention, and rollback runner.
+- `client/touchpoints/self-hosting/runtime-dependencies/`: pinned production dependency lockfile installed on target hosts.
+- `client/touchpoints/self-hosting/installers/`: macOS launcher and cloud-init seed.
+- `scripts/build-tools/*self-hosted*`: build, obfuscation, signing, bundle, release, and
+  installer tooling.
+
+This folder owns packaging and orchestration. Shared product behavior remains
+in its normal client/server/common modules; do not fork it under `client/touchpoints/self-hosting/`.
+
+## Installation specification
+
+### Release bundle
+
+A release bundle contains:
+
+- `server/launcher/` and service configs/migrations;
+- Node 24 runtime bundles and static web app;
+- pinned `package.json` + `pnpm-lock.yaml` manifests for target-side frozen
+  `node_modules` installation;
+- Caddy configuration;
+- instance configuration script and operations controller;
+- `install.sh` installer and `bin/memex` operator CLI;
+- `railway/` Railpack IaC scripts;
+- release metadata (`release.env`) and compatibility bounds;
+- release verification public key;
+- `SHA256SUMS` for every shipped file.
+
+The bundle contains the public key, never the signing private key.
+
+### Linux and VPS path
+
+The website verifies the signed stable manifest and pins the version, URL
+and SHA-256 per architecture in `/install.sh`. The bootstrap verifies the
+archive and links it at `/opt/memex/current` without overwriting an install.
+
+The installer sets up Node 24, PGDG-pinned `pgbackrest`, runtime binaries and
+frozen dependencies. It runs migrations, enables `memex.target` and waits for
+core readiness. Cloud-init uses this installer and sets
+`MEMEX_HIDE_SETUP_LINK=true` to keep links out of logs.
+
+New installs use `--url` or `MEMEX_PUBLIC_URL`, then `RAILWAY_PUBLIC_DOMAIN`
+or `RENDER_EXTERNAL_URL`, then a hostname whose DNS records all match this
+server, then a single public IPv4 or sole public IPv6. Retry DNS errors or
+set `--url`. Ambiguous addresses default to `http://localhost:8088` with SSH
+instructions. Existing installs keep their URL.
+
+### Railway path
+
+Use a dedicated project. `railway/deploy.sh` checks for unrelated services
+before planning and applying `railway/railway.ts` to the linked environment.
+The plan reconciles the entire environment.
+
+Export the public Caddy service's `RAILWAY_PUBLIC_DOMAIN` and configure
+the instance without starting it locally.
+
+```sh
+node client/touchpoints/self-hosting/setup/configure.mjs \
+    --env-path .env --home ./memex-home --install-root . \
+    --url "https://${RAILWAY_PUBLIC_DOMAIN:?Use the public Caddy service domain}"
+```
+
+In `.env`, set the following before deploying.
+
+- `MEMEX_RAILWAY_USE_EXISTING_DOMAIN=true` for a domain attached to Caddy.
+  For a new custom domain use its HTTPS URL and omit the flag.
+- `MEMEX_ADMIN_EMAILS` with the address you will use to sign up. Railway
+  has no writable env file for `/get-started` to save the admin.
+- `MEMEX_RAILWAY_PROJECT_TOKEN` or `RAILWAY_TOKEN` with a project token.
+  The updater uses the sealed project token to read this project, update
+  release variables and trigger Railpack redeploys. It rejects account tokens.
+
+Each component has a service and private DNS. The `migrate` service runs
+migrations. Volumes hold database and provider state. VersityGW uses the
+provisioned Railway S3 bucket or external `MEMEX_OBJECT_STORAGE_S3_*` settings.
+
+### macOS path
+
+The macOS package contains a universal `arm64` + `x86_64` launcher. The
+launcher runs the native installer (`install.sh`, no Docker required) and
+opens the local setup flow.
+
+This path is retained for future local hosting. It is not built, signed,
+notarized, supported, or validated as part of a V1 Linux server release.
+
+When it is promoted to public distribution, it will require:
+
+- Developer ID Application identity;
+- Developer ID Installer identity;
+- hardened-runtime signing;
+- Apple notarization and stapling;
+- clean-machine checks on Apple Silicon (`darwin-arm64`).
+
+### Setup in the app
+
+`install.sh` does not prompt for a domain. `setup/configure.mjs`:
+
+- generates Postgres, JWT, encryption, provider, and service secrets;
+- writes `/etc/memex/memex.env` (or `.env`) and restricted state files with
+  name `My Memex`, local storage, and 7-copy retention defaults; backups stay
+  off until set in **Settings → Admin → Backups**;
+- starts a new instance on the Normal performance preset;
+- generates or preserves the backup recovery key;
+- keeps existing secrets and admin choices when it runs again.
+
+The private link sets a secure HttpOnly cookie and opens `/get-started`.
+
+- `GET /api/setup/state` reports admin and settings status.
+- `POST /api/setup/admin` creates the first admin and saves `MEMEX_ADMIN_EMAILS`.
+  Default `memex` mode opens settings. Existing provider credentials or another
+  social provider mode skip this step to preserve manual settings.
+- Verify optional Google, GitHub or X credentials at `/api/setup/provider-verification`.
+  `POST /api/setup/features` saves OpenRouter and social settings, restarts
+  changed services and records `instance-setup.json` in the state folder.
+
+## Extension specification
+
+### Backend profiles
+
+The extension has a built-in hosted profile and persisted self-hosted profiles.
+Each profile contains instance identity, every service URL, the public
+key, compatibility bounds, permission origins, capabilities, and timestamps.
+
+Adding an instance performs this sequence:
+
+1. Read the origin of the sign-in page.
+2. Fetch `/.well-known/mem`.
+3. Validate the complete discovery schema and URL consistency.
+4. Compute exact permission patterns from all advertised service origins.
+5. Check that the browser allows access to them.
+6. Ask the person to accept, then exchange the one-time code.
+7. Store the session and profile, then reload.
+
+The active profile updates API, function, image, media, transcription,
+agent, provider, auth, and application URLs. Auth session storage uses the
+instance ID, and user/auth caches are profile scoped. Removing a profile removes
+local session/profile state; it never deletes server data.
+
+### Manifest and permissions
+
+The production MV3 manifest has:
+
+- `host_permissions` with `<all_urls>`, which the browser can narrow, so
+  connecting checks access to the exact instance origins;
+- broad HTTPS/WSS `connect-src` so a stored profile can reach arbitrary secure
+  domains and Realtime endpoints;
+- localhost HTTP/WS allowances for local development;
+- no `externally_connectable` entry;
+- an existing all-page content script used by Memex page interaction features;
+- the existing `scripting` permission for unrelated product behavior, not for
+  self-hosted pairing.
+
+CSP and `externally_connectable` are static manifest declarations, not optional
+permissions. The implemented flow avoids the external-message declaration
+entirely. Dynamic backend and image access uses runtime discovery.
+
+### Auth pairing
+
+The canonical auth surface remains standard web sign-in (Memex Auth) so it also
+works for the web app and mobile app.
+
+Pairing starts from web `/auth` (`/login`, `/get-started`) and requires user confirmation in the extension:
+
+1. After sign-in (or from the connect card when already signed in), the page sends a connect request via the content bridge.
+2. For a non-active server, the background checks origin permission and opens `prompt.html?mode=connect` for Accept/Deny; active-server sign-ins approve silently.
+3. On approval, the background stores a single-use nonce and returns it with the instance ID.
+4. The page fetches a one-time code from `/api/auth/extension-pairing/code` and passes it to the bridge.
+5. The bridge relays it via `chrome.runtime.sendMessage` to the background worker.
+6. The background validates shape, sender tab URL, origin, instance ID, nonce, and expiry, exchanges the code at `/api/auth/extension-pairing/exchange`, and stores the session.
+7. Both code and nonce are single use.
+
+The page controls the DOM, so all bridge input is treated as hostile. Security
+comes from the Chrome-authenticated content-script sender plus background and
+server validation; no long-lived access or refresh token is placed in the DOM.
+
+Email/password is the baseline. Google and GitHub are optional instance-owned
+OAuth configurations. A hosted OAuth relay is not required. Provider setup is
+still inherently dependent on each provider's callback-domain registration.
+
+## Discovery and compatibility
+
+`GET /.well-known/mem` is the source of truth for:
+
+- stable instance ID and display name;
+- server and protocol versions;
+- minimum and recommended extension versions;
+- all browser-visible service URLs;
+- public publishable key;
+- exact extension permission origins;
+- allowed extension IDs;
+- enabled capabilities.
+
+Clients send their extension version and supported protocol range on Memex
+function requests. The server returns a structured HTTP `426` envelope when the
+extension is too old, the server is too old, or protocol ranges do not overlap.
+Compatibility is checked when a profile is added, activated, at startup, and
+before relevant operations.
+
+### Extension updates
+
+Chrome Web Store extensions cannot safely force-install their own update. The
+implemented coordinator does the strongest supported flow:
+
+- calls `chrome.runtime.requestUpdateCheck()` when incompatibility warrants it;
+- records throttled/no-update/update-available outcomes;
+- listens to `chrome.runtime.onUpdateAvailable`;
+- blocks incompatible server operations instead of repeatedly failing;
+- reloads only when Chrome has made an update available and it is safe to do so;
+- directs the user to the instance admin page when the server, not the
+  extension, must be upgraded.
+
+### Server updates
+
+The native updater checks the manifest's key ID, Ed25519 signature, channel and
+schema, then offers the newest release above the installed version.
+
+Native update steps
+
+1. Make an encrypted backup unless the release sets `requiresBackup` to `false`.
+2. Download the archive and verify its SHA-256 digest.
+3. Install pinned binaries and frozen production dependencies.
+4. Update the settings and atomically switch `/opt/memex/current`.
+5. Restart the stack and run migrations. On Linux, the helper reinstalls
+   the units and restarts `memex.target`. The service user runs migrations.
+6. Check readiness and record the result, with recovery steps on failure.
+
+Railway uses Railpack redeploys instead.
+
+When an entitled update is available, instance administrators see a
+non-dismissible full-screen notice on the dashboard. `Update now` queues the
+update. `Continue without` dismisses that release for that administrator.
+Both choices persist the instance-wide `Auto updates` setting.
+When enabled, the server checks the signed release channel every 15 minutes and
+queues entitled updates through the same operations controller. Update
+preferences are stored in instance state and included in encrypted backups.
+
+The admin page shows the version, entitlement and operation status.
+Native admins can request updates there. Docker admins see the Compose commands.
+
+## Storage, media, and providers
+
+### Storage modes
+
+Files (images, PDFs, media and agent state) go through the Memex storage
+gateway (`server/services/railway/storage-gateway`), which talks to VersityGW
+(`object-storage`) or directly to any S3-compatible store. Each Memex bucket
+is a key prefix in it: `images/`, `pdf-assets/`, `media/` and
+`ai-runtime-state/`. The gateway reads only these variables:
+
+- `MEMEX_S3_ENDPOINT`: the S3 endpoint URL; empty for AWS S3.
+- `MEMEX_S3_REGION`
+- `MEMEX_S3_BUCKET`
+- `MEMEX_S3_ACCESS_KEY_ID` and `MEMEX_S3_SECRET_ACCESS_KEY`
+- `MEMEX_S3_FORCE_PATH_STYLE`: `true` for stores that need path-style URLs.
+
+By default, VersityGW serves a local POSIX directory under
+`/var/lib/memex/data/object-storage` (included in encrypted backups). On
+Railway, VersityGW automatically detects attached Railway bucket variables
+when explicit `MEMEX_OBJECT_STORAGE_S3_*` settings are not provided, while
+external S3 overrides remain supported. Credentials stay server-side and are
+never included in discovery or the browser runtime config.
+
+Image and media helpers read the selected profile/runtime config. Controlled
+assets are served through `/media` or the storage gateway's `/api/v1/storage`
+routes at the instance origin. The gateway renders resized images through
+`memex-workers` (`BACKGROUND_WORKERS_URL`). Discovery-provided image/media origins are
+included in the extension's optional permission request.
+
+### Background work
+
+The worker command runs the existing registered queues and scheduled jobs,
+including PDF ingestion, auto-tagging, named-entity indexing, feeds, bulk
+imports, and media transcription (using the launcher-pinned `ffmpeg` binary).
+Shared env and service construction keep worker behavior aligned with function
+dispatch.
+
+### Social content providers
+
+Set `MEMEX_SOCIAL_PROVIDER_MODE` on the server and workers, then restart them.
+Some installations explicitly disable lookups or limit the operations below.
+For managed requests, select `memex` and connect an admin account in Settings.
+
+- `memex` (default when unset) charges that account for managed URL requests.
+  Existing bundler configurations still work.
+- `x` uses `X_API_BEARER_TOKEN` for posts and profiles.
+- `rapidapi` uses `RAPIDAPI_KEY` with marketplace subscriptions for X,
+  YouTube, Reddit, Instagram, TikTok, Facebook and Rumble.
+- `socialcrawl` uses `SOCIALCRAWL_API_KEY` and optional `SOCIALCRAWL_BASE_URL`.
+- `public` reads LinkedIn pages, Rumble channels and Substack search results.
+- `custom` uses `MEMEX_SOCIAL_CUSTOM_URL` and `MEMEX_SOCIAL_CUSTOM_KEY`.
+- `disabled` turns off content lookups except on platforms with overrides.
+
+Override the default per platform. For example, set the three keys above and use
+
+```dotenv
+MEMEX_SOCIAL_PROVIDER_MODE=memex
+MEMEX_SOCIAL_X_PROVIDER_MODE=x
+MEMEX_SOCIAL_INSTAGRAM_PROVIDER_MODE=socialcrawl
+MEMEX_SOCIAL_YOUTUBE_PROVIDER_MODE=rapidapi
+MEMEX_SOCIAL_LINKEDIN_PROVIDER_MODE=public
+```
+
+Discovery lists enabled operations. Restrict them with the comma-separated
+`MEMEX_SOCIAL_PROVIDER_OPERATIONS`. Set `MEMEX_SOCIAL_PROVIDER_TIMEOUT_MS` for
+timeouts. Provider errors never change the selected account. A user's saved
+X keys take precedence for X lookups. Private feeds and webhooks require
+account authorization with X regardless of the public provider.
+
+To serve public content independently, configure local providers and a separate
+random `MEMEX_SOCIAL_SERVER_KEY`. Run `pnpm --filter server run serve:social-api`
+from source. It listens on `127.0.0.1:8787` unless you set
+`MEMEX_SOCIAL_SERVER_HOST` or `MEMEX_SOCIAL_SERVER_PORT`. Use HTTPS remotely.
+Select `custom` on the client and supply the server origin and server key.
+The standalone API refuses forwarding and private account operations.
+
+## Release contents
+
+The source is available under the [Memex license](../../../LICENSE).
+The runtime build enables obfuscation only when
+`MEMEX_SELF_HOSTED_OBFUSCATE=true`. Keep signing keys, credentials and
+private build configuration outside the release archive.
+
+## Backup, restore, and recovery
+
+Backups contain:
+
+- a custom-format PostgreSQL dump;
+- the local VersityGW POSIX storage directory (when not using external S3);
+- a restricted configuration snapshot suitable for recovery;
+- metadata describing version, schema, reason, and completion state.
+
+Archives are encrypted with AES-256-CBC using the recovery key that setup
+stores as `backup-recovery-key` in the state folder. Setup does not display it.
+Keep a copy elsewhere. Backups are unreadable without it.
+
+On Linux installs, an admin picks a location in **Settings → Admin → Backups**:
+an S3-compatible bucket or an existing writable folder outside the Memex home.
+Memex tests it before saving `state/backup-settings.json`; until then no
+scheduled backups run. Download the recovery key there. Railway marks backups
+as platform-managed and runs no scheduled archive backups; use Railway backups
+or PITR below.
+
+To recover on a new server, install Memex, set that backup location, replace
+`backup-recovery-key` with the old key, and run `memex restore <backup-id>`
+(the archive name without `.tar.gz.enc`).
+
+Restore replaces live data, so the CLI prompts for the ID again, then:
+
+1. Stops writer services (`systemctl` or launcher); on Railway, stop them first
+   and pass `--writers-stopped`.
+2. Renames the live database to a rollback copy.
+3. Creates the database `pg_cron` needs.
+4. Restores as `postgres`, preserving ownership.
+5. Swaps local object storage via a rollback snapshot when used.
+6. Starts native services and checks readiness.
+7. Deletes rollback state on success.
+8. On failure, tries to restore the database and storage, and on native
+   deployments to start services.
+
+A new location runs one backup at once, then every 24 hours, retrying a failed
+run after an hour. Archives use gzip before encryption. Memex keeps up to seven
+backups (or a lower configured count of at least two) across all backup types.
+Updates take a pre-update backup unless `requiresBackup` is `false`, and a
+resumed update reuses its completed backup.
+
+Backups, restores and updates run one at a time. A CLI command says when it
+waits. A killed operation blocks it for about 30 seconds. If the lock file
+cannot be used, the command changes nothing and names the file.
+
+### PostgreSQL point-in-time recovery
+
+Set `MEMEX_PITR_MODE=archive` on the database service to keep a rolling week of
+PostgreSQL history using PGDG-pinned `pgbackrest` (`2.60.1-1.pgdg*`, managed by
+`server/launcher/backup.mjs`). Supply a dedicated S3 bucket through
+`MEMEX_PITR_S3_ENDPOINT` and the pgBackRest variables
+`PGBACKREST_REPO1_S3_BUCKET`, `PGBACKREST_REPO1_S3_REGION`,
+`PGBACKREST_REPO1_S3_KEY`, and `PGBACKREST_REPO1_S3_KEY_SECRET`. The first full
+backup starts when PostgreSQL accepts connections. Scheduled runs take weekly
+full backups and archive WAL continuously. Coverage
+begins when the first full backup completes. Inspect the archive with
+`pgbackrest --stanza=memex info`.
+
+To recover, provision a clean PostgreSQL data directory, the source bucket
+settings, and `MEMEX_PITR_MODE=restore`. Run
+`pgbackrest --stanza=memex --type=time --target="<timestamp with UTC offset>" --target-action=pause restore`.
+Start PostgreSQL on that directory in restore mode with application traffic and
+scheduled jobs disabled. Verify that `pg_get_wal_replay_pause_state()` returns
+`paused` and inspect the data. For a cutover, resume replay to finish recovery
+at the selected target, then reconnect clients and enable jobs. Restore mode
+keeps WAL uploads and backup scheduling off after promotion. Use a separate
+bucket to enable archiving on the recovered instance.
+
+## Security model
+
+### Trust boundaries
+
+- The public internet reaches only Caddy (`edge-proxy`).
+- Caddy forwards requests unchanged to the Node server over loopback (or
+  Railway's private network).
+- Anon/publishable keys are public by design; service-role keys are
+  never sent to browsers.
+- Admin APIs require a valid Memex Auth user whose email is in the configured
+  admin list.
+- The Linux installer protects unclaimed public instances, including reused
+  `--env-file` configurations and `set-domain` changes. Claiming the first admin
+  invalidates the private link.
+- Pairing requires user action, configured origin, pending nonce, and one-time
+  code exchange.
+- Release documents require trusted Ed25519 signatures.
+- Signed SHA-256 release tarballs and pinned binary checksums define
+  production releases.
+- Logs and support bundles redact key/secret/token/password-like environment
+  values and authorization headers.
+- The Linux admin helper manages `/opt/memex/current` and `systemd` unit
+  restarts on the host.
+
+### Required release hardening
+
+- Keep Postgres, PostgREST, Qdrant, VersityGW, and Caddy's admin interface off
+  public interfaces.
+- Rotate all generated credentials on reinstall or suspected compromise.
+- Store production signing keys outside the repository and CI logs.
+- Verify every release artifact checksum and pinned binary manifest before
+  signing a release.
+- Perform an external review of pairing, admin authorization, update/rollback,
+  Caddy routing, and `systemd` service privileges before general availability.
+- Publish a supported-version and security-update policy.
+
+## Admin and operator surfaces
+
+Public unauthenticated endpoints:
+
+- `GET /.well-known/mem`;
+- `GET /healthz`;
+- `GET /readyz`;
+- `GET /version`;
+- `GET /api/compatibility` with client metadata.
+
+Authenticated admin endpoints:
+
+- `GET /api/admin/status`;
+- `GET /api/admin/updates`;
+- `POST /api/admin/updates/check`;
+- `POST /api/admin/updates/request`;
+- `PUT /api/admin/updates/preferences`;
+- `GET /api/admin/diagnostics`;
+- `GET|PUT|POST /api/admin/backups`;
+- `GET /api/admin/backups/recovery-key`;
+- `GET|PUT /api/admin/features`: OpenRouter key, sign-in providers; no
+  secrets returned; a save needs a restart;
+- `GET|POST|PUT|DELETE /api/admin/memex-services`, `PUT .../api-key`
+  (`{"apiKey"}`): the paying memex.garden account;
+- `POST /api/admin/restart`.
+
+The installed `bin/memex` CLI supports:
+
+```text
+memex start
+memex stop
+memex restart
+memex status
+memex logs [service]
+memex backup
+memex backups
+memex restore <backup-id>
+memex update [release-manifest.json]
+memex ready
+memex setup
+memex set-domain memex.example.com
+memex diagnostics [destination.tar.gz]
+```
+
+On Linux with systemd, `sudo memex update` fetches the signed manifest.
+Use `sudo memex update release-manifest.json` for a local copy.
+On macOS, supply the release record.
+
+Use the CLI when the web app or proxy is down.
+
+## Release pipeline
+
+### Build artifacts
+
+Relevant repository commands:
+
+```text
+pnpm run build:self-hosted
+pnpm run build:self-hosted:bundle
+pnpm run build:self-hosted:macos-installer
+pnpm run release:self-hosted
+```
+
+Supporting scripts generate function options, signing key pairs,
+signed release manifests, runtime/web bundles, checksums,
+and native release tarballs.
+
+`build:self-hosted:macos-installer` is retained for the future macOS path. It is
+not part of the V1 Linux release command sequence.
+
+V1 Linux release inputs include:
+
+- native release tarball URLs and SHA-256 digests (`linux-amd64`,
+  `linux-arm64`, optional `darwin-arm64`);
+- minimum and recommended extension versions;
+- protocol and schema versions;
+- stable/beta release channel and manifest URL;
+- release key ID plus public key;
+- private signing key supplied only to the trusted signing step.
+
+### Release order
+
+1. Choose the compatibility window against an already available or approved
+   extension version.
+2. Build the self-hosted web/runtime without source maps
+   (`pnpm run build:self-hosted`).
+3. Package the native release bundle (`pnpm run build:self-hosted:bundle`),
+   including `server/launcher/`, runtime bundles, and frozen
+   `pnpm-lock.yaml` dependency manifests.
+4. Verify bundle `SHA256SUMS` from a clean extraction.
+5. Sign the release manifest with the production release key.
+6. Verify the archive digest, install on clean Linux amd64 and arm64 hosts
+   and check readiness. Publish automatically after both succeed.
+
+For initial setup and compatibility changes, also pair the store extension,
+back up, update, restore and inspect diagnostics. Check an empty Railway
+project via `railway/deploy.sh` for its public URL, migrations, bucket,
+persistence and pairing. These checks run separately from automatic releases.
+
+Follow the [workflow](release.md) for every candidate. Rehearse locally with
+`pnpm run release:self-hosted --push --local-only`. The output includes
+`dist/release/self-hosting/website-release.json`. CI stages this pin for the website.
+
+Without a release pin, the installer reports unavailability and exits before
+making changes.
+
+### Compatibility release rule
+
+Never publish a server whose minimum extension version is unavailable to the
+intended Chrome population. Prefer additive protocol changes, release the
+extension first, observe adoption, and only then raise the server minimum.
+Emergency server fixes should stay inside the current protocol range whenever
+possible.
+
+## Known constraints and residual risks
+
+- Obfuscated code is still recoverable by a determined host administrator.
+- A full self-hosted stack still requires enough RAM, disk, and operational
+  stability for Postgres, Qdrant, and the services; the installer cannot
+  make an undersized machine reliable.
+- Home hosting depends on power, internet, router configuration, DNS, and
+  backups that Memex does not control.
+- Unattended host updates require privileges to update `/opt/memex/current`
+  and restart `systemd` units.
+- Chrome controls extension rollout timing; Memex can request/check/reload an
+  available update but cannot bypass Chrome Web Store policy.
+- OAuth setup remains provider-specific and may be too technical for some
+  non-developers.
+- S3 compatibility varies by vendor despite a common API surface.
+- Social providers can change undocumented payloads, availability, pricing, and
+  terms independently of Memex.
+- The self-hosted Node viewer proxy enforces redirect, timeout, and response-size
+  limits but currently buffers bounded responses and does not reproduce the
+  hosted edge proxy's cache, request coalescing, or retry behavior.
+- Cross-instance links currently identify content only inside one instance.
+- No support promise applies to user-modified release bundles, migrations,
+  `systemd` unit files, or database schema.
+
+## Future: cross-instance collaboration
+
+Discovery already uses stable instance IDs, so federation can come
+later without a change of local identity. It will need explicit
+remote instance identity, user identity mapping, signed invitations, capability
+negotiation, revocation, encrypted transport, conflict semantics, moderation,
+and abuse controls.
+
+Do not overload current sharing URLs or Memex Auth user IDs as federation IDs.
+Keep federation disabled in discovery until a separately reviewed protocol is
+implemented.
+
+## References
+
+- Chrome permissions:
+  https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions
+- Chrome match patterns:
+  https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns
+- Chrome extension CSP:
+  https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy
+- Chrome update lifecycle:
+  https://developer.chrome.com/docs/extensions/develop/concepts/extensions-update-lifecycle
+- Chrome runtime update API:
+  https://developer.chrome.com/docs/extensions/reference/api/runtime#method-requestUpdateCheck
+- VersityGW:
+  https://github.com/versity/versitygw
+- SocialCrawl:
+  https://socialcrawl.dev/

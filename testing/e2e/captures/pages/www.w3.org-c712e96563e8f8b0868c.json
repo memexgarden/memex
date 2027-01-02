@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "source": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+    "provider": "www.w3.org",
+    "capturedAt": "2026-12-27T15:46:08.199Z",
+    "license": "https://www.w3.org/copyright/document-license/",
+    "redactions": [
+      "Only public content and redirect headers retained",
+      "Author name in the PDF metadata replaced with spaces"
+    ]
+  },
+  "request": {
+    "method": "GET",
+    "url": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+    "headers": {
+      "user-agent": "MemexFixtureRecorder/1.0 (+https://memex.garden)",
+      "accept-encoding": "identity"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/pdf; qs=0.001",
+      "last-modified": "Mon, 27 Aug 2007 17:15:36 GMT"
+    },
+    "gzipBodyFile": "www.w3.org-c712e96563e8f8b0868c.pdf.gz"
+  }
+}

@@ -1,0 +1,50 @@
+name: Landing page evidence
+description: Verifies changed landing page sections and uploads comparison screenshots and measurements on pull requests.
+runs:
+  using: composite
+  steps:
+    - name: Set up the pinned Node
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version-file: .nvmrc
+
+    - name: Select landing page evidence
+      id: landing
+      shell: bash
+      env:
+        UI_BASE: ${{ github.event.pull_request.base.sha }}
+      run: node scripts/dev/ui-plan.mjs
+
+    - name: Set up pnpm and install dependencies
+      if: ${{ steps.landing.outputs.capture == 'true' }}
+      uses: ./.github/actions/setup-ci-deps
+      with:
+        save-cache: "false"
+
+    - name: Install the browser
+      if: ${{ steps.landing.outputs.capture == 'true' }}
+      shell: bash
+      run: pnpm exec playwright install --only-shell chromium
+
+    - name: Check the changed landing sections
+      if: ${{ steps.landing.outputs.capture == 'true' }}
+      shell: bash
+      env:
+        UI_BASE: ${{ github.event.pull_request.base.sha }}
+      run: node scripts/dev/verify-ui.mjs --changed --base "$UI_BASE"
+
+    - name: Keep the screenshots and measurements
+      if: ${{ always() && steps.landing.outputs.capture == 'true' }}
+      id: evidence
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: landing-evidence-${{ github.event.pull_request.head.sha }}
+        path: .cache/ui-evidence/landing/
+        if-no-files-found: error
+
+    - name: Link the comparison in the job summary
+      if: ${{ steps.evidence.outputs.artifact-url }}
+      shell: bash
+      env:
+        URL: ${{ steps.evidence.outputs.artifact-url }}
+      run: echo "[Landing screenshots and measurements]($URL)" >> "$GITHUB_STEP_SUMMARY"

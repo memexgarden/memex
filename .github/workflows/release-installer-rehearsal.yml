@@ -1,0 +1,28 @@
+name: Verify the installer
+
+# Tests the website installer with temporary signing keys while self-hosted
+# publishing is off. `release-pipeline.yml` calls it.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test with temporary signing keys
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+      - run: |
+          echo "::warning::Self-hosted publishing is unconfigured. Testing only."
+          node --test --test-concurrency=2 scripts/website-installer.test.ts scripts/self-hosted-release.test.ts

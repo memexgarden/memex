@@ -1,0 +1,22 @@
+{
+  "claim-twitter-bot-account": {
+    "source": "handlers/claim-twitter-bot-account.ts",
+    "handler": "claimTwitterBotAccount",
+    "options": "claimTwitterBotAccountOptions"
+  },
+  "process-twitter-mention": {
+    "source": "handlers/process-twitter-mention.ts",
+    "handler": "processTwitterMention",
+    "options": "processTwitterMentionOptions"
+  },
+  "resolve-twitter-bot-dashboard-viewer": {
+    "source": "handlers/resolve-twitter-bot-dashboard-viewer.ts",
+    "handler": "resolveTwitterBotDashboardViewerApi",
+    "options": "resolveTwitterBotDashboardViewerApiOptions"
+  },
+  "twitter-bot-webhook": {
+    "source": "handlers/twitter-bot-webhook.ts",
+    "handler": "twitterBotWebhook",
+    "options": "twitterBotWebhookOptions"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "index-content": {
+    "source": "handlers/index-content.ts",
+    "handler": "indexContent",
+    "options": "indexContentOptions",
+    "lazy": true
+  },
+  "process-pdf-embeddings": {
+    "source": "handlers/process-pdf-embeddings.ts",
+    "handler": "processPdfEmbeddings",
+    "options": "processPdfEmbeddingsOptions"
+  },
+  "search": {
+    "source": "handlers/search-content.ts",
+    "handler": "searchContentApi",
+    "options": "searchContentApiOptions"
+  },
+  "search-content": {
+    "source": "handlers/search-content.ts",
+    "handler": "searchContentApi",
+    "options": "searchContentApiOptions"
+  },
+  "search-twitter-bot-dashboard": {
+    "source": "handlers/search-content.ts",
+    "handler": "searchContentApi",
+    "options": "searchContentApiOptions"
+  },
+  "stream-search": {
+    "source": "handlers/stream-search.ts",
+    "handler": "streamSearch",
+    "options": "streamSearchOptions"
+  }
+}
