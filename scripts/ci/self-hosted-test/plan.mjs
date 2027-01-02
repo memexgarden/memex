@@ -33,6 +33,7 @@ export const INPUTS = [
   // The build and the release of its package.
   "scripts/build-tools/*self-host*.mjs",
   "scripts/build-tools/bundle-launcher.mjs",
+  "scripts/build-tools/bundle-migration-runner.mjs",
   "scripts/deploy/release/self-hosted.mjs",
   "scripts/deploy/release/self-hosted-inputs.mjs",
   ".github/workflows/release-self-hosted.yml",

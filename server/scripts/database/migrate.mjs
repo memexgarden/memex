@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import {
   databaseVerifier,
@@ -113,25 +114,32 @@ async function ensureMigrationTable(client) {
 const nonTransactionalStatement =
   /\b(?:index|reindex\s+\w+|partition\s+\S+)\s+concurrently\b/i;
 
-async function applyMigration(client, migration) {
+const queryEffect = (client, text, values) =>
+  Effect.tryPromise({
+    try: () => (values ? client.query(text, values) : client.query(text)),
+    catch: (error) => error,
+  });
+
+const applyMigrationEffect = Effect.fnUntraced(function* (client, migration) {
   const canUseTransaction = !nonTransactionalStatement.test(migration.sql);
-  if (canUseTransaction) await client.query("begin");
-  try {
+  if (canUseTransaction) yield* queryEffect(client, "begin");
+  const apply = Effect.gen(function* () {
     for (const query of migrationQueries(migration.sql)) {
-      await client.query(query);
+      yield* queryEffect(client, query);
     }
-    await client.query(
+    yield* queryEffect(
+      client,
       `insert into memex_migrations.ledger (filename, sha256)
              values ($1, $2)`,
       [migration.filename, migration.sha256],
     );
-    if (canUseTransaction) await client.query("commit");
-  } catch (error) {
-    if (canUseTransaction)
-      await client.query("rollback").catch(() => undefined);
-    throw error;
-  }
-}
+    if (canUseTransaction) yield* queryEffect(client, "commit");
+  });
+  if (!canUseTransaction) return yield* apply;
+  return yield* apply.pipe(
+    Effect.onError(() => Effect.ignore(queryEffect(client, "rollback"))),
+  );
+});
 
 // The baseline puts a policy on realtime.messages, which Realtime's own
 // migrations create when it first starts against the database.
@@ -237,7 +245,7 @@ async function runMigrations() {
     for (const migration of migrations) {
       if (applied.has(migration.filename)) continue;
       process.stdout.write(`Applying ${migration.filename}\n`);
-      await applyMigration(client, migration);
+      await Effect.runPromise(applyMigrationEffect(client, migration));
     }
     // PostgREST answers only for the tables and functions of its last schema
     // load. Send this on each run: an earlier run can have stopped after its

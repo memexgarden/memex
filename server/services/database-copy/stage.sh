@@ -25,7 +25,7 @@ cat > "$stage/package.json" <<'EOF'
     }
 }
 EOF
-cp "$repo/server/scripts/database/migrate.mjs" "$stage/server/scripts/database/"
+(cd "$repo" && node "$repo/scripts/build-tools/bundle-migration-runner.mjs" "$stage/server/scripts/database/migrate.mjs")
 cp "$repo/server/scripts/database/migration-plan.mjs" "$stage/server/scripts/database/"
 cp -R "$repo/server/scripts/database/cutover" "$stage/server/scripts/database/"
 if [ -n "$only" ]; then
