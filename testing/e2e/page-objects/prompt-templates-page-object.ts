@@ -88,6 +88,12 @@ export class PromptTemplatesPageObject {
     await this.referenceOption(title).click();
   }
 
+  async clearPrompt(): Promise<void> {
+    await this.promptField.click();
+    await this.promptField.press("ControlOrMeta+a");
+    await this.promptField.press("Backspace");
+  }
+
   async searchReferences(query: string): Promise<void> {
     await this.promptField.fill(`@${query}`);
   }

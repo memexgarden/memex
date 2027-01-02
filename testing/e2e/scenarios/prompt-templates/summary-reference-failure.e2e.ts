@@ -100,6 +100,8 @@ describe("add a summary to a prompt template", () => {
 
     await browser.keyboard.press("Escape");
     await expect(templates.referencePicker).toBeHidden();
+    await templates.clearPrompt();
+    await expect(templates.promptField).toHaveText("");
     await templates.chooseFullSummary("Multiverse", title);
     await expect(templates.referenceErrors).toHaveCount(0);
 
