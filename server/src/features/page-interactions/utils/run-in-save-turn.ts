@@ -154,8 +154,8 @@ export function runInSaveTurn<A>(params: {
 }
 
 /**
- * Serializes concurrent writes to one annotation so an atomic precondition
- * update and its relationship/tag RPC cannot interleave across requests.
+ * Serializes concurrent updates to one annotation so post-write selector/timestamp
+ * adjustments and reloads do not interleave across requests.
  */
 export function runInAnnotationSaveTurn<A>(params: {
   userId: string;

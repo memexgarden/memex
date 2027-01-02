@@ -7904,7 +7904,7 @@ export type Database = {
           p_tag_ids?: string[];
           p_user_id: string;
         };
-        Returns: boolean;
+        Returns: string | null;
       };
       save_openrouter_credential: {
         Args: {
@@ -8122,7 +8122,7 @@ export type Database = {
       };
       set_annotation_private: {
         Args: { p_annotation_id: string; p_is_private: boolean };
-        Returns: string;
+        Returns: Json;
       };
       set_handoff_approval: {
         Args: { p_approved: boolean; p_handoff_id: string };

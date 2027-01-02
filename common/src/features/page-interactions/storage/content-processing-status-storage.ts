@@ -197,6 +197,8 @@ export function getContentProcessingResult(
   options?: { signal?: AbortSignal },
 ): Promise<{
   sourcePageId?: string;
+  annotationUpdatedAt?: number;
+  annotationUpdatedAtIso?: string;
   aiConnectionUnavailable: ContentProcessingAiConnectionUnavailable[];
 }> {
   return runBoundaryEffect(
@@ -215,6 +217,16 @@ export function getContentProcessingResult(
       const sourcePageId =
         typeof result?.sourcePageId === "string"
           ? result.sourcePageId
+          : undefined;
+      const annotationUpdatedAt =
+        typeof result?.annotationUpdatedAt === "number" &&
+        Number.isFinite(result.annotationUpdatedAt)
+          ? result.annotationUpdatedAt
+          : undefined;
+      const annotationUpdatedAtIso =
+        typeof result?.annotationUpdatedAtIso === "string" &&
+        result.annotationUpdatedAtIso.trim().length > 0
+          ? result.annotationUpdatedAtIso.trim()
           : undefined;
       const entries = getRecordValue(result?.aiConnectionUnavailable);
       const aiConnectionUnavailable = (
@@ -235,7 +247,12 @@ export function getContentProcessingResult(
           },
         ];
       });
-      return { sourcePageId, aiConnectionUnavailable };
+      return {
+        sourcePageId,
+        annotationUpdatedAt,
+        annotationUpdatedAtIso,
+        aiConnectionUnavailable,
+      };
     }),
     options,
   );

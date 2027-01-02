@@ -70,11 +70,18 @@ export function getNotesListResultCardOverrides(params: {
       ? extractTextFromTiptapJSON({ content: note.content })
       : (note.text ?? "")
   ).trim();
+  const hasContentDifference =
+    rawPreservedDraft != null &&
+    (rawPreservedDraft.text !== savedNoteText ||
+      rawPreservedDraft.hasNonTextConflict === true ||
+      (rawPreservedDraft.content != null &&
+        JSON.stringify(rawPreservedDraft.content) !==
+          JSON.stringify(note.content ?? null)));
   const preservedLocalDraft =
     !hasLocalSaveFailed &&
     currentUserId != null &&
     rawPreservedDraft?.userId === currentUserId &&
-    rawPreservedDraft.text !== savedNoteText
+    hasContentDifference
       ? rawPreservedDraft
       : undefined;
   const isPreservedDraftExpanded =

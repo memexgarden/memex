@@ -23,7 +23,8 @@ function samePreservedDrafts(
       b != null &&
       a.userId === b.userId &&
       a.savedAt === b.savedAt &&
-      a.text === b.text
+      a.text === b.text &&
+      Boolean(a.hasNonTextConflict) === Boolean(b.hasNonTextConflict)
     );
   });
 }
@@ -103,13 +104,27 @@ export function loadAndReconcileUnsavedAnnotationSaves(params: {
         if (!isFresh(entry)) continue;
         const { match, exposesPreservedCopy } = classify(entry);
         if (exposesPreservedCopy && entry.noteEntity.user_id) {
+          const draftText = extractTextFromTiptapJSON({
+            content: entry.noteEntity.content,
+          }).trim();
+          const storedEntity =
+            deps.serverAnnotationSnapshots.get(ownerId, entry.annotationId)
+              ?.annotation ??
+            deps.getState().contentEntities[entry.annotationId];
+          const storedText =
+            storedEntity?.type === "annotation"
+              ? extractTextFromTiptapJSON({
+                  content: storedEntity.content,
+                }).trim()
+              : undefined;
           preservedDrafts[entry.annotationId] = {
             userId: entry.noteEntity.user_id,
             savedAt: entry.savedAt,
-            text: extractTextFromTiptapJSON({
-              content: entry.noteEntity.content,
-            }).trim(),
+            text: draftText,
             content: entry.noteEntity.content,
+            ...(storedText !== undefined && storedText === draftText
+              ? { hasNonTextConflict: true }
+              : {}),
           };
         }
         if (match === "confirm-remove") {

@@ -61,6 +61,7 @@ export interface PreservedLocalNoteDraft {
   savedAt: number;
   text: string;
   content: AnnotationEntity["content"];
+  hasNonTextConflict?: boolean;
 }
 
 export interface NormalizedContentReferences {

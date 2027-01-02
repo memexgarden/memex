@@ -134,37 +134,58 @@ export class GlobalUINoteActionsController {
           }).pipe(
             Effect.tap((result) =>
               Effect.sync(() => {
-                const serverUpdatedAtIso = parseUpdatedAtIso(
+                const record =
                   result && typeof result === "object"
-                    ? (result as { updatedAtIso?: unknown }).updatedAtIso
-                    : undefined,
-                );
-                const rawUpdatedAt =
-                  result && typeof result === "object"
-                    ? (result as { updatedAt?: unknown }).updatedAt
+                    ? (result as {
+                        updatedAt?: unknown;
+                        updatedAtIso?: unknown;
+                        content?: unknown;
+                      })
                     : undefined;
+                const serverUpdatedAtIso = parseUpdatedAtIso(
+                  record?.updatedAtIso,
+                );
                 const serverUpdatedAt =
-                  typeof rawUpdatedAt === "number" &&
-                  Number.isFinite(rawUpdatedAt)
-                    ? rawUpdatedAt
+                  typeof record?.updatedAt === "number" &&
+                  Number.isFinite(record.updatedAt)
+                    ? record.updatedAt
                     : serverUpdatedAtIso
                       ? Date.parse(serverUpdatedAtIso)
                       : undefined;
-                changes.confirmed = {
-                  isPrivate,
-                  updatedAt: serverUpdatedAt ?? changedAt,
-                  updatedAtIso: serverUpdatedAtIso,
-                };
+                const current = this.state.contentEntities[noteId];
+                const contentMatchesServer =
+                  record !== undefined &&
+                  "content" in record &&
+                  current?.type === "annotation" &&
+                  JSON.stringify(record.content ?? null) ===
+                    JSON.stringify(current.content ?? null);
+                if (contentMatchesServer && serverUpdatedAt !== undefined) {
+                  changes.confirmed = {
+                    isPrivate,
+                    updatedAt: serverUpdatedAt,
+                    updatedAtIso: serverUpdatedAtIso,
+                  };
+                } else {
+                  changes.confirmed = {
+                    ...changes.confirmed,
+                    isPrivate,
+                  };
+                }
                 if (
                   changes.newestChange === change &&
-                  serverUpdatedAt !== undefined
+                  current?.type === "annotation" &&
+                  current.updated_at === changedAt
                 ) {
-                  const current = this.state.contentEntities[noteId];
-                  if (
-                    current?.type === "annotation" &&
-                    current.updated_at === changedAt
-                  ) {
+                  if (contentMatchesServer && serverUpdatedAt !== undefined) {
                     showPrivacy(isPrivate, serverUpdatedAt, serverUpdatedAtIso);
+                  } else {
+                    // Server content differs (or was not proven unchanged); keep
+                    // the pre-toggle base revision so editing stale text conflicts.
+                    showPrivacy(
+                      isPrivate,
+                      changes.confirmed.updatedAt,
+                      changes.confirmed.updatedAtIso,
+                    );
                   }
                 }
               }),

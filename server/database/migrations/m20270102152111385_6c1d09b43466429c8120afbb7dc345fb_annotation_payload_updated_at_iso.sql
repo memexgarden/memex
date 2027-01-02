@@ -39,7 +39,7 @@ begin
             'created_at', (
                 extract(epoch from coalesce(ul.created_at, ce.created_at)) * 1000
             )::bigint,
-            'updated_at', (extract(epoch from ce.updated_at) * 1000)::bigint,
+            'updated_at', floor(extract(epoch from ce.updated_at) * 1000)::bigint,
             'status', ce.lifecycle_status,
             'tag_ratings', coalesce((
                 select jsonb_object_agg(ratings.tag_id::text, ratings.rating)
@@ -210,7 +210,7 @@ begin
             'created_at', (
                 extract(epoch from coalesce(ul.created_at, ce.created_at)) * 1000
             )::bigint,
-            'updated_at', (extract(epoch from ce.updated_at) * 1000)::bigint,
+            'updated_at', floor(extract(epoch from ce.updated_at) * 1000)::bigint,
             'status', ce.lifecycle_status,
             'tag_ratings', coalesce((
                 select jsonb_object_agg(ratings.tag_id::text, ratings.rating)

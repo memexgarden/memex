@@ -182,6 +182,66 @@ export class GlobalUIStorage implements GlobalUIStorageInterface {
     );
   }
 
+  /** Stores a conflicted outbox edit as a non-retriable preserved draft so the user can view and copy it. */
+  preserveConflictedDraft(params: {
+    userId: string;
+    annotationId: string;
+    savedAt: number;
+    targetContentId: string;
+    content: unknown;
+    text?: string;
+    isPrivate?: boolean;
+    tagIds?: string[];
+    relatedContentIds?: string[];
+    isUpdate: boolean;
+  }): Effect.Effect<void, unknown> {
+    const isDraft = (entry: Draft) =>
+      entry.annotationId === params.annotationId &&
+      entry.noteEntity.user_id === params.userId;
+    return this.withDraftLock(
+      Effect.gen({ self: this }, function* () {
+        const drafts = yield* this.drafts();
+        const existing = drafts.find(isDraft);
+        if (existing && existing.savedAt > params.savedAt) return;
+        const noteEntity = {
+          ...(existing?.noteEntity ?? {}),
+          id: params.annotationId,
+          type: "annotation" as const,
+          user_id: params.userId,
+          content: params.content as Draft["noteEntity"]["content"],
+          text: params.text ?? existing?.noteEntity.text ?? "",
+          ...(params.isPrivate === true ? { private: true } : {}),
+          tag_ids: params.tagIds ?? existing?.noteEntity.tag_ids ?? [],
+          created_at: existing?.noteEntity.created_at ?? params.savedAt,
+          updated_at: params.savedAt,
+          unsaved: true as const,
+          localSaveFailed: true as const,
+        };
+        const nextDraft: Draft = existing
+          ? {
+              ...existing,
+              noteEntity,
+              savedAt: Math.max(existing.savedAt, params.savedAt),
+              matchedServerUpdatedAt: existing.matchedServerUpdatedAt ?? 0,
+            }
+          : {
+              annotationId: params.annotationId,
+              targetContentId: params.targetContentId,
+              referenceCacheKey: params.targetContentId,
+              noteEntity,
+              unsavedReferences: [],
+              relatedContentIds: params.relatedContentIds ?? [],
+              tag_ids: params.tagIds ?? [],
+              isUpdate: params.isUpdate,
+              savedAt: params.savedAt,
+              matchedServerUpdatedAt: 0,
+            };
+        const others = drafts.filter((entry) => !isDraft(entry));
+        yield* this.storeDrafts([nextDraft, ...others]);
+      }),
+    );
+  }
+
   setUnsavedAnnotationSaves(
     value: UnsavedAnnotationSavesUpdate,
   ): Effect.Effect<void, unknown> {

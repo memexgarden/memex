@@ -5,12 +5,20 @@ import {
 } from "@app/common/features/annotations/types";
 import type { RpcCallOptions } from "@/features/web-extension-rpc/types";
 
+type StoredNoteReceiptResult = {
+  sourcePageId?: string;
+  annotationUpdatedAt?: number;
+  annotationUpdatedAtIso?: string;
+};
+
 type JobReader = {
   getContentProcessingJobStatus(
     params: { jobId: string },
     options?: RpcCallOptions,
   ): Promise<{
     sourcePageId?: string;
+    annotationUpdatedAt?: number;
+    annotationUpdatedAtIso?: string;
     fetchStatus: string;
     overallStatus: string;
     error?: string;
@@ -26,8 +34,11 @@ type JobReader = {
 export function waitForStoredNote(
   reader: JobReader,
   jobId: string,
-  onStored?: (sourcePageId: string | undefined) => void,
-): Effect.Effect<void, unknown> {
+  onStored?: (
+    sourcePageId: string | undefined,
+    receipt?: StoredNoteReceiptResult,
+  ) => void,
+): Effect.Effect<StoredNoteReceiptResult, unknown> {
   const read = Effect.tryPromise({
     try: () =>
       reader.getContentProcessingJobStatus({ jobId }, { repeatable: true }),
@@ -39,8 +50,17 @@ export function waitForStoredNote(
     for (;;) {
       const status = yield* read;
       if (status && ["completed", "skipped"].includes(status.fetchStatus)) {
-        onStored?.(status.sourcePageId);
-        return;
+        const receipt: StoredNoteReceiptResult = {
+          ...(status.sourcePageId ? { sourcePageId: status.sourcePageId } : {}),
+          ...(status.annotationUpdatedAt !== undefined
+            ? { annotationUpdatedAt: status.annotationUpdatedAt }
+            : {}),
+          ...(status.annotationUpdatedAtIso
+            ? { annotationUpdatedAtIso: status.annotationUpdatedAtIso }
+            : {}),
+        };
+        onStored?.(status.sourcePageId, receipt);
+        return receipt;
       }
       if (
         !status ||

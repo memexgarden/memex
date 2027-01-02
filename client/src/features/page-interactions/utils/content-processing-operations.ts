@@ -178,6 +178,12 @@ export function readJobStatus(
     return {
       jobId: data.request_id,
       ...(result?.sourcePageId ? { sourcePageId: result.sourcePageId } : {}),
+      ...(result?.annotationUpdatedAt !== undefined
+        ? { annotationUpdatedAt: result.annotationUpdatedAt }
+        : {}),
+      ...(result?.annotationUpdatedAtIso
+        ? { annotationUpdatedAtIso: result.annotationUpdatedAtIso }
+        : {}),
       currentStage: data.current_stage,
       overallStatus: data.overall_status as
         "queued" | "running" | "completed" | "failed",

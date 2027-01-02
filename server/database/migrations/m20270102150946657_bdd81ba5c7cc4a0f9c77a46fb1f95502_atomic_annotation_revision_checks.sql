@@ -1,5 +1,5 @@
--- Atomic revision checks for annotation saves, strictly monotonic updated_at
--- bumps, and server revision return values for annotation privacy updates.
+-- Atomic revision checks for annotation saves, strictly monotonic 1ms updated_at
+-- bumps, and atomic revision + content return values for privacy updates.
 
 create or replace function public.handle_content_entity_updated_at() returns trigger
     language plpgsql
@@ -25,7 +25,7 @@ begin
     else
         new.updated_at := greatest(
             now(),
-            coalesce(old.updated_at + interval '1 microsecond', now())
+            coalesce(old.updated_at + interval '1 millisecond', now())
         );
     end if;
 
@@ -48,7 +48,7 @@ create function public.save_annotation_with_relationships(
     p_require_absent boolean default false,
     p_expected_updated_at timestamp with time zone default null::timestamp with time zone,
     p_expected_updated_at_ms bigint default null::bigint
-) returns boolean
+) returns text
     language plpgsql
     as $$
 declare
@@ -62,62 +62,92 @@ declare
     v_relationship_type public.content_entity_relationship_type;
     v_tag_id uuid;
     v_library_id uuid;
+    v_existing_content_id uuid;
+    v_resolved_content_id uuid;
+    v_updated_at timestamp with time zone;
 begin
+    select ul.content_id
+    into v_existing_content_id
+    from user_content_entities ul
+    where ul.id = p_annotation_id
+      and ul.user_id = p_user_id
+    limit 1;
+    v_resolved_content_id := coalesce(v_existing_content_id, p_annotation_id);
+
     if p_require_absent then
+        if v_existing_content_id is not null then
+            return null;
+        end if;
+
         insert into content_entities (id, type, metadata, user_id)
         values (p_annotation_id, 'annotation', p_annotation_metadata, p_user_id)
-        on conflict (id) do nothing;
+        on conflict (id) do nothing
+        returning updated_at into v_updated_at;
 
-        if not found then
-            return false;
+        if v_updated_at is null then
+            return null;
         end if;
     elsif p_expected_updated_at is not null then
         update content_entities
         set metadata = p_annotation_metadata,
             updated_at = now()
-        where id = p_annotation_id
+        where id = v_resolved_content_id
           and type = 'annotation'
           and user_id = p_user_id
-          and updated_at = p_expected_updated_at;
+          and updated_at = p_expected_updated_at
+        returning updated_at into v_updated_at;
 
-        if not found then
-            return false;
+        if v_updated_at is null then
+            return null;
         end if;
     elsif p_expected_updated_at_ms is not null then
         update content_entities
         set metadata = p_annotation_metadata,
             updated_at = now()
-        where id = p_annotation_id
+        where id = v_resolved_content_id
           and type = 'annotation'
           and user_id = p_user_id
-          and (
-              (extract(epoch from updated_at) * 1000)::bigint = p_expected_updated_at_ms
-              or (
-                  updated_at >= to_timestamp(p_expected_updated_at_ms::double precision / 1000.0)
-                  and updated_at < to_timestamp((p_expected_updated_at_ms + 1)::double precision / 1000.0)
-              )
-          );
+          and updated_at >= to_timestamp(p_expected_updated_at_ms::double precision / 1000.0)
+          and updated_at < to_timestamp((p_expected_updated_at_ms + 1)::double precision / 1000.0)
+        returning updated_at into v_updated_at;
 
-        if not found then
-            return false;
+        if v_updated_at is null then
+            return null;
         end if;
     else
         insert into content_entities (id, type, metadata, user_id)
         values (p_annotation_id, 'annotation', p_annotation_metadata, p_user_id)
         on conflict (id) do update set
             metadata = excluded.metadata,
-            updated_at = now();
+            updated_at = now()
+        returning updated_at into v_updated_at;
+    end if;
+
+    if v_existing_content_id is not null and v_existing_content_id <> p_annotation_id then
+        if p_expected_updated_at is null and p_expected_updated_at_ms is null then
+            update content_entities
+            set metadata = p_annotation_metadata,
+                updated_at = now()
+            where id = v_existing_content_id
+            returning updated_at into v_updated_at;
+        else
+            insert into content_entities (id, type, metadata, user_id)
+            values (p_annotation_id, 'annotation', p_annotation_metadata, p_user_id)
+            on conflict (id) do update set
+                metadata = excluded.metadata,
+                updated_at = now();
+        end if;
     end if;
 
     insert into user_content_entities (id, user_id, content_id)
-    values (p_annotation_id, p_user_id, p_annotation_id)
+    values (p_annotation_id, p_user_id, v_resolved_content_id)
     on conflict do nothing;
 
     select ul.id
     into v_library_id
     from user_content_entities ul
     where ul.user_id = p_user_id
-      and ul.content_id = p_annotation_id
+      and ul.content_id = v_resolved_content_id
     order by ul.created_at asc
     limit 1;
     v_library_id := coalesce(v_library_id, p_annotation_id);
@@ -222,7 +252,10 @@ begin
         on conflict (user_library_id, tag_id) do nothing;
     end loop;
 
-    return true;
+    return to_char(
+        v_updated_at at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+    );
 end;
 $$;
 
@@ -235,12 +268,13 @@ drop function if exists public.set_annotation_private(uuid, boolean);
 create function public.set_annotation_private(
     p_annotation_id uuid,
     p_is_private boolean
-) returns text
+) returns jsonb
     language plpgsql
     set search_path to 'public'
     as $$
 declare
     v_updated_at timestamp with time zone;
+    v_content jsonb;
 begin
     update public.content_entities
     set
@@ -253,16 +287,21 @@ begin
         updated_at = now()
     where id = p_annotation_id
       and type = 'annotation'
-    returning updated_at into v_updated_at;
+    returning updated_at, metadata -> 'content' into v_updated_at, v_content;
 
     if not found then
         raise exception 'Annotation not found or not writable: %', p_annotation_id
             using errcode = 'P0002';
     end if;
 
-    return to_char(
-        v_updated_at at time zone 'UTC',
-        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+    return jsonb_build_object(
+        'updated_at_iso',
+        to_char(
+            v_updated_at at time zone 'UTC',
+            'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+        ),
+        'content',
+        v_content
     );
 end;
 $$;

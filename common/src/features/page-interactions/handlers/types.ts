@@ -457,6 +457,7 @@ export interface SetAnnotationPrivateOutput {
   success: true;
   updatedAt?: number;
   updatedAtIso?: string;
+  content?: unknown;
 }
 
 export interface PatchContentEntityMetadataInput {

@@ -75,11 +75,11 @@ export function extractSavedAnnotationRevision(
     : undefined;
 }
 
-export type ServerAnnotationReadResult =
+type ServerAnnotationReadResult =
   | { ok: true; annotation: AnnotationEntity | undefined }
   | { ok: false; annotation: undefined };
 
-export function readServerAnnotationEntityEffect(params: {
+function readServerAnnotationEntityEffect(params: {
   pageInteractions: Pick<
     GlobalUIPartDeps["bgModules"]["pageInteractions"],
     "getContentEntities"
@@ -126,6 +126,7 @@ export function handleStaleAnnotationConflictEffect(params: {
 }): Effect.Effect<boolean> {
   const { deps, ownerId, entry, isCurrent, rememberMatched } = params;
   return Effect.gen(function* () {
+    rememberMatched?.();
     const serverRead = yield* readServerAnnotationEntityEffect({
       pageInteractions: deps.bgModules.pageInteractions,
       annotationId: entry.annotationId,
@@ -133,7 +134,6 @@ export function handleStaleAnnotationConflictEffect(params: {
     const serverAnnotation = serverRead.annotation;
 
     if (serverAnnotation) {
-      rememberMatched?.();
       const serverUpdatedAt =
         typeof serverAnnotation.updated_at === "number" &&
         Number.isFinite(serverAnnotation.updated_at)
@@ -170,6 +170,9 @@ export function handleStaleAnnotationConflictEffect(params: {
           [entry.annotationId]: { ...serverAnnotation, unsaved: false },
         }
       : state.contentEntities;
+    const serverText = serverAnnotation
+      ? extractTextFromTiptapJSON({ content: serverAnnotation.content }).trim()
+      : undefined;
     const nextPreservedDrafts = {
       ...state.preservedLocalNoteDraftsById,
       [entry.annotationId]: {
@@ -177,6 +180,9 @@ export function handleStaleAnnotationConflictEffect(params: {
         savedAt: entry.savedAt,
         text: draftText,
         content: entry.noteEntity.content,
+        ...(serverText !== undefined && serverText === draftText
+          ? { hasNonTextConflict: true }
+          : {}),
       },
     };
 
@@ -287,6 +293,7 @@ export function retrySingleUnsavedAnnotationSaveEffect(params: {
         ? saveResult
         : undefined;
     let sourcePageId: string | undefined;
+    let receiptSavedRevision: SavedAnnotationRevision | undefined;
     if (saveReceiptResult) {
       yield* params.releaseEditsBehind();
       const waited = yield* Effect.result(
@@ -311,15 +318,20 @@ export function retrySingleUnsavedAnnotationSaveEffect(params: {
         }
         return yield* Effect.fail(waited.failure);
       }
+      if (
+        waited.success.annotationUpdatedAt !== undefined ||
+        waited.success.annotationUpdatedAtIso
+      ) {
+        receiptSavedRevision = {
+          ...(waited.success.annotationUpdatedAt !== undefined
+            ? { updatedAt: waited.success.annotationUpdatedAt }
+            : {}),
+          ...(waited.success.annotationUpdatedAtIso
+            ? { updatedAtIso: waited.success.annotationUpdatedAtIso }
+            : {}),
+        };
+      }
     }
-    const receiptSavedRevision = saveReceiptResult
-      ? extractSavedAnnotationRevision(
-          (yield* readServerAnnotationEntityEffect({
-            pageInteractions: deps.bgModules.pageInteractions,
-            annotationId: id,
-          })).annotation,
-        )
-      : undefined;
     const receiptSavedSourceEntity =
       saveReceiptResult && prepared.sourceRef
         ? yield* resolveReceiptSavedSource({

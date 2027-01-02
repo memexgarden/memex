@@ -70,7 +70,7 @@ export class SetAnnotationPrivateLogic extends Logic<
         );
       }
 
-      const updatedAtIso = yield* attempt(() =>
+      const updated = yield* attempt(() =>
         storage.setAnnotationPrivate({
           annotationId: resolvedAnnotationId,
           isPrivate: input.isPrivate,
@@ -78,10 +78,14 @@ export class SetAnnotationPrivateLogic extends Logic<
       );
       yield* params.syncSearchContentUserIds(resolvedAnnotationId);
 
+      const updatedAtIso = updated?.updatedAtIso;
       return {
         success: true,
         ...(updatedAtIso
           ? { updatedAt: Date.parse(updatedAtIso), updatedAtIso }
+          : {}),
+        ...(updated && "content" in updated
+          ? { content: updated.content }
           : {}),
       };
     });

@@ -161,7 +161,7 @@ export class AnnotationSaveLogic extends Logic<
           }
         }
 
-        yield* this.deps.storage.pageInteractions
+        const committedUpdatedAtIso = yield* this.deps.storage.pageInteractions
           .saveAnnotationWithRelationships({
             closedPageIds,
             userId,
@@ -202,28 +202,36 @@ export class AnnotationSaveLogic extends Logic<
             ),
           );
         }
-        return { isUpdate, savedAnnotation };
+        return { isUpdate, savedAnnotation, committedUpdatedAtIso };
       });
 
-      // Create-only writes are already atomic via `ON CONFLICT DO NOTHING RETURNING id`.
-      // Serialize updates and unguarded writes so a conditional UPDATE cannot
-      // interleave with `save_annotation_with_relationships`.
+      // The revision precondition itself executes atomically inside
+      // `save_annotation_with_relationships`. Serialize updates and unguarded
+      // writes so post-write selector/timestamp adjustments and reloads do not
+      // interleave across concurrent requests for the same note.
       const needsAnnotationTurn =
         this.deps.services != null && payload.expectedUpdatedAt !== null;
-      const { isUpdate, savedAnnotation } = needsAnnotationTurn
-        ? yield* runInAnnotationSaveTurn({
-            userId,
-            annotationId,
-            services: this.deps.services!,
-            work: persistWrite,
-          })
-        : yield* persistWrite;
+      const { isUpdate, savedAnnotation, committedUpdatedAtIso } =
+        needsAnnotationTurn
+          ? yield* runInAnnotationSaveTurn({
+              userId,
+              annotationId,
+              services: this.deps.services!,
+              work: persistWrite,
+            })
+          : yield* persistWrite;
 
       const contentEntityId = annotationId;
       const responseEntity = {
         ...savedAnnotation,
         id: contentEntityId,
         contentEntityId,
+        ...(committedUpdatedAtIso
+          ? {
+              updated_at: Date.parse(committedUpdatedAtIso),
+              updated_at_iso: committedUpdatedAtIso,
+            }
+          : {}),
         isNew: !isUpdate,
         isUpdate,
       } as SavedContentEntity;
@@ -238,6 +246,12 @@ export class AnnotationSaveLogic extends Logic<
             ...(payload.sourcePage &&
             normalizedReferenceContentIds.includes(payload.sourcePage.contentId)
               ? { sourcePageId: payload.sourcePage.contentId }
+              : {}),
+            ...(committedUpdatedAtIso
+              ? {
+                  annotationUpdatedAt: Date.parse(committedUpdatedAtIso),
+                  annotationUpdatedAtIso: committedUpdatedAtIso,
+                }
               : {}),
             entity: {
               contentEntityId,

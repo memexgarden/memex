@@ -114,6 +114,7 @@ async function loadNotes(linkedIds: string[], others: SelectorEntity[] = []) {
   return {
     noteCount: sidebarNotes.state.noteCount,
     backups: (stored?.entries ?? []).map((entry) => entry.annotationId),
+    preservedIds: Object.keys(globalLogic.state.preservedLocalNoteDraftsById),
   };
 }
 
@@ -121,6 +122,7 @@ it("counts a saved note on a highlight, although the server also links the page 
   expect(await loadNotes(["page-1", "highlight-1"])).toEqual({
     noteCount: 1,
     backups: [],
+    preservedIds: [],
   });
 });
 
@@ -128,5 +130,5 @@ it("keeps the backup when the server links another highlight of the same page", 
   const other = { ...highlight, id: "highlight-2", quote: "Another passage" };
   expect(
     await loadNotes(["page-1", "highlight-1", "highlight-2"], [other]),
-  ).toEqual({ noteCount: 0, backups: ["note-1"] });
+  ).toEqual({ noteCount: 1, backups: ["note-1"], preservedIds: ["note-1"] });
 });

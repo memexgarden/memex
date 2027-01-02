@@ -11,13 +11,18 @@ import {
   findLibraryEntryId,
 } from "./library-entry-lookup-storage";
 
+export type SetAnnotationPrivateResult = {
+  updatedAtIso?: string;
+  content?: unknown;
+};
+
 export function setAnnotationPrivate(
   db: CommonDataClient,
   params: {
     annotationId: string;
     isPrivate: boolean;
   },
-): Promise<string | undefined> {
+): Promise<SetAnnotationPrivateResult | undefined> {
   return runBoundaryEffect(
     Effect.gen(function* () {
       const { data, error } = yield* Effect.tryPromise({
@@ -39,7 +44,19 @@ export function setAnnotationPrivate(
         );
       }
 
-      return parseUpdatedAtIso(data);
+      if (typeof data === "string") {
+        const updatedAtIso = parseUpdatedAtIso(data);
+        return updatedAtIso ? { updatedAtIso } : undefined;
+      }
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        const record = data as Record<string, unknown>;
+        const updatedAtIso = parseUpdatedAtIso(record.updated_at_iso);
+        return {
+          ...(updatedAtIso ? { updatedAtIso } : {}),
+          ...("content" in record ? { content: record.content } : {}),
+        };
+      }
+      return undefined;
     }),
   );
 }
