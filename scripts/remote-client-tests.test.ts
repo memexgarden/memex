@@ -332,11 +332,12 @@ function changeWithManyTests(t: TestContext, count: number) {
   return { x, base };
 }
 
-test("only a large set of client tests goes to GitHub", (t) => {
+test("small selections run locally unless the host needs GitHub", (t) => {
   for (const count of [REMOTE_TEST_LIMIT, REMOTE_TEST_LIMIT + 1]) {
     const { x, base } = changeWithManyTests(t, count);
-    const planOf = () =>
+    const planOf = (remoteClientTests = false) =>
       planAffectedChecks({
+        remoteClientTests,
         root: x.root,
         base,
         head: "HEAD",
@@ -354,6 +355,7 @@ test("only a large set of client tests goes to GitHub", (t) => {
 
       process.env.MEMEX_LOCAL_CHECKS = "1";
       t.after(() => delete process.env.MEMEX_LOCAL_CHECKS);
+      assert.equal(planOf(true).remoteStep, undefined);
       const onlyLocal = planOf();
       assert.equal(onlyLocal.remoteStep, undefined);
       assert.ok(
@@ -365,6 +367,9 @@ test("only a large set of client tests goes to GitHub", (t) => {
     } else {
       assert.deepEqual(local, [`test:client (${count})`]);
       assert.equal(plan.remoteStep, undefined);
+      const remote = planOf(true).remoteStep;
+      assert.equal(remote?.testFiles.length, count);
+      assert.deepEqual(remote?.fallback?.testFiles, remote?.testFiles);
     }
   }
 });
@@ -394,9 +399,13 @@ test("the affected checks need a passed secret scan for GitHub, and fall back to
   x.write("scripts/check-effect.ts", stub("effect"));
   x.write("scripts/checks/check-format.ts", stub("format"));
   x.write("scripts/checks/lint.sh", "exit 0\n");
-  writeFileSync(path.join(x.bin, "pnpm"), "#!/bin/sh\nexit 0\n", {
-    mode: 0o755,
-  });
+  writeFileSync(
+    path.join(x.bin, "pnpm"),
+    '#!/bin/sh\ntest -z "$MEMEX_REMOTE_CLIENT_TESTS"\n',
+    {
+      mode: 0o755,
+    },
+  );
   x.git("add", ".");
   x.git("commit", "-qm", "stubs");
   const check = async (extra: Record<string, string>, flags = ["--fresh"]) => {
@@ -429,6 +438,12 @@ test("the affected checks need a passed secret scan for GitHub, and fall back to
   assert.equal(next.status, 0, next.output);
   assert.match(next.output, /client: 1 of 82 test files run .*81 passed/);
   assert.doesNotMatch(next.output, /on GitHub/);
+
+  x.write("client/src/other-1.test.ts", "export const changed = 2;\n");
+  x.git("commit", "-qam", "another test");
+  const small = await check({ MEMEX_REMOTE_CLIENT_TESTS: "1" }, []);
+  assert.equal(small.status, 0, small.output);
+  assert.match(small.output, /PASS test:client on GitHub \(1\)/);
 
   const failed = await check({
     CONCLUSION: "failure",

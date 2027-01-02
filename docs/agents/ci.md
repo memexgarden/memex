@@ -177,16 +177,16 @@ maintainer-only checks (native mobile review, self-hosted release test and
 agent review). A new part of `ci:local:project` fails `scripts/pr-check.test.ts`
 until `pr:check` handles it.
 
-`pr:ship` and `pr:push` stay the maintainer commands: after any needed merge of
-`main`, they run `ci:local:affected` and the local review in parallel, then
-`ci:local:project`, then push. With `--local`, the full local checks run first.
-"Build staging component artifacts" is not a required check and does not run.
+After any needed merge of `main`, maintainers use `pr:ship` or `pr:push`.
+They run `ci:local:affected` and local review in parallel, then
+`ci:local:project`, then push. `--local` runs all checks locally first.
+"Build staging component artifacts" is optional and does not run.
 
-With more than 80 affected client test files, `ci:local:affected` runs them on
-GitHub: after the secret scan it pushes the files of `HEAD` to a temporary
-`affected-tests/*` branch (`affected-tests.yml`) and deletes it after the run.
-In a public repository anyone can see that branch. If GitHub gives no result,
-the directly affected tests run locally.
+`ci:local:affected` runs client tests on GitHub above 80 files or with
+`MEMEX_REMOTE_CLIENT_TESTS=1`. After the secret scan it pushes `HEAD`'s files
+to a temporary `affected-tests/*` branch for `affected-tests.yml`, then deletes
+it. Anyone can see it in a public repo. If GitHub gives no result, all selected
+files run locally up to 80 files, then only directly affected tests.
 
 ## Pull requests from forks
 

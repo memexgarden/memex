@@ -1,4 +1,6 @@
 import { Cause, Effect, Result } from "effect";
+import { parseUpdatedAtIso } from "@app/common/features/annotations/types";
+import { isSaveContentOutput } from "./save-content-output";
 import type { PageInteractionsEvent } from "../logic/types";
 import { AccountChangedError } from "@/features/core/utils/require-current-account";
 import { isCloudOutage } from "@/features/core/utils/is-cloud-outage";
@@ -439,10 +441,22 @@ function replayQueuedSaveRequests({
               reportFailure(ctx.deps, REPLAY_CONTEXT, error);
           } else {
             if (annotationId && !Result.isFailure(reply)) {
+              const result = reply.success;
+              const createdRevisionIso =
+                "expectedUpdatedAt" in request.payload &&
+                request.payload.expectedUpdatedAt === null &&
+                isSaveContentOutput(result) &&
+                result.isNew &&
+                result.entity.type === "annotation" &&
+                result.entity.id === annotationId &&
+                (!result.entity.user_id || result.entity.user_id === userId)
+                  ? parseUpdatedAtIso(result.entity.updated_at_iso)
+                  : undefined;
               yield* ctx.deps.annotationBackups.removeDraft({
                 userId,
                 annotationId,
                 savedAt: request.createdAt,
+                createdRevisionIso,
               });
             }
             yield* clearSavedRequest(ctx.deps, request.id);

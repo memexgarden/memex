@@ -44,6 +44,7 @@ export type UnsavedAnnotationSaveEntry = {
   tag_ids: TagEntity["id"][];
   isUpdate: boolean;
   savedAt: number;
+  queuedBehindCreateAt?: number;
   /** Server `updated_at` of the saved note revision this edit started from. */
   baseUpdatedAt?: number;
   /** Exact server ISO timestamp of the saved note revision this edit started from. */

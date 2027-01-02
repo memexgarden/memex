@@ -14,7 +14,15 @@ const CREATE_HIGHLIGHT: ExtUIEvent = {
   shortcutId: "createHighlight",
 };
 
-afterEach(() => {
+afterEach(async () => {
+  // The selector can reach the database before the replayed save releases the tab.
+  await expect
+    .poll(() => {
+      const event = new window.Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    })
+    .toBe(false);
   clearDocument();
 });
 

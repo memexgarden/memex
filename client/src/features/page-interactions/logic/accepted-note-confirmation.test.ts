@@ -31,9 +31,10 @@ it("clears the outbox after the caller disconnects with a note receipt", async (
   });
   const annotationId = crypto.randomUUID();
   const pageId = crypto.randomUUID();
-  const polls = app.holdRequests("POST", [
-    "get_content_processing_wait_status",
-  ]);
+  // The note can reach the database before its fetch stage finishes.
+  // Hold only the pending answer so the background can read the final status.
+  const statusPath = "get_content_processing_wait_status";
+  const firstStatus = app.holdNext(statusPath);
   const receipt = await pageInteractions.saveAnnotationWithRelationships({
     annotationId,
     annotationMetadata: {
@@ -64,7 +65,8 @@ it("clears the outbox after the caller disconnects with a note receipt", async (
     tag_ids: [],
   });
   expect(receipt).toHaveProperty("processingRequestId");
-  await vi.waitFor(() => expect(polls).toHaveLength(1));
+  expect((await firstStatus.reached).method).toBe("POST");
+  expect(app.paths.filter((path) => path === statusPath)).toHaveLength(1);
   expect(await outbox.rows()).toHaveLength(1);
   caller.abort();
   await answerOutside({ address: url, body });
@@ -79,7 +81,8 @@ it("clears the outbox after the caller disconnects with a note receipt", async (
     },
     { timeout: 10_000 },
   );
-  polls[0]!.release();
+  expect(await outbox.rows()).toHaveLength(1);
+  firstStatus.release();
   await vi.waitFor(async () => expect(await outbox.rows()).toEqual([]), {
     timeout: 10_000,
   });

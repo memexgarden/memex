@@ -102,6 +102,7 @@ function unitTestSteps({
   cleanBefore = true,
   recordStatus = "missing",
   recordReason = undefined,
+  remoteClientTests = false,
 }) {
   const notices = [];
   const project = loadProjectCiInputs(root);
@@ -165,11 +166,12 @@ function unitTestSteps({
   // `--local` of the publication commands keeps each test on this computer.
   const clientTests = remainingBySuite.get("client") ?? [];
   const isRemote =
-    clientTests.length > REMOTE_TEST_LIMIT &&
+    clientTests.length > 0 &&
+    (remoteClientTests || clientTests.length > REMOTE_TEST_LIMIT) &&
     process.env.MEMEX_LOCAL_CHECKS !== "1";
   const localBySuite = new Map(remainingBySuite);
   // Without an answer from GitHub, the directly affected tests run here.
-  if (isRemote) {
+  if (isRemote && clientTests.length > REMOTE_TEST_LIMIT) {
     const near = new Set(direct("client"));
     localBySuite.set(
       "client",
@@ -223,6 +225,7 @@ export function planAffectedChecks({
   cleanBefore = true,
   recordStatus = "missing",
   recordReason = undefined,
+  remoteClientTests = false,
 }) {
   const existing = changedFiles.filter((f) => existsSync(path.join(root, f)));
   const nodeStep = (name, script) => ({
@@ -289,6 +292,7 @@ export function planAffectedChecks({
     cleanBefore,
     recordStatus,
     recordReason,
+    remoteClientTests,
   });
   heavySteps.push(...unit.steps);
   // Any change can remove the last use of an export or start a new unused one.
@@ -406,6 +410,8 @@ async function runCli() {
       cleanBefore,
       recordStatus: loadedPasses.status,
       recordReason: loadedPasses.reason,
+      remoteClientTests:
+        !values.tests && process.env.MEMEX_REMOTE_CLIENT_TESTS === "1",
     });
   const plan = values.tests
     ? testsOnly(planFiles(root, planCommit))
@@ -432,6 +438,8 @@ async function runCli() {
     MEMEX_FULL_CHECK_CONFIRMED: "1",
     DEV_LOCAL_WORKERS: String(cap),
   };
+  // Test fixtures run independent checks in their own repositories.
+  delete env.MEMEX_REMOTE_CLIENT_TESTS;
   limitCheckWorkers(env);
   const useRipsaw = ripsawPath(process.env) !== undefined;
   const eventsDir = attachUnitEventFiles(root, [

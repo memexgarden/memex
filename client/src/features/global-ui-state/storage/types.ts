@@ -30,6 +30,7 @@ type GlobalUIUnsavedAnnotationSaveEntry = {
   tag_ids: TagEntity["id"][];
   isUpdate: boolean;
   savedAt: number;
+  queuedBehindCreateAt?: number;
   baseUpdatedAt?: number;
   baseUpdatedAtIso?: string;
   matchedServerUpdatedAt?: number;
@@ -48,6 +49,7 @@ export type UnsavedAnnotationSavesUpdate =
       savedAt: number;
       remove: boolean;
       matchExistingSavedAt?: boolean;
+      createdRevisionIso?: string;
     };
   };
 
