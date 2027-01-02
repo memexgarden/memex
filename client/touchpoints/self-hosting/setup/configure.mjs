@@ -191,6 +191,9 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
       const credentials = deriveInstanceCredentials(
         {
           ...currentEnvironment,
+          ...(externalEnv.POSTGRES_DB
+            ? { POSTGRES_DB: externalEnv.POSTGRES_DB }
+            : {}),
           ...(externalEnv.POSTGRES_PASSWORD &&
           !currentEnvironment.POSTGRES_PASSWORD
             ? { POSTGRES_PASSWORD: externalEnv.POSTGRES_PASSWORD }
@@ -230,12 +233,6 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
         ...(externalEnv.POSTGRES_PORT
           ? { POSTGRES_PORT: externalEnv.POSTGRES_PORT }
           : {}),
-        ...(externalEnv.POSTGRES_DB
-          ? { POSTGRES_DB: externalEnv.POSTGRES_DB }
-          : {}),
-        ...(externalEnv.POSTGRES_USER
-          ? { POSTGRES_USER: externalEnv.POSTGRES_USER }
-          : {}),
         ...(externalEnv.MEMEX_UPDATER_URL
           ? { MEMEX_UPDATER_URL: externalEnv.MEMEX_UPDATER_URL }
           : {}),
@@ -243,6 +240,12 @@ const writeConfigEffect = Effect.fnUntraced(function* (options) {
           ? { MEMEX_UPDATER_TOKEN_FILE: externalEnv.MEMEX_UPDATER_TOKEN_FILE }
           : {}),
         ...credentials.instanceSecrets,
+        ...(externalEnv.POSTGRES_DB
+          ? { POSTGRES_DB: externalEnv.POSTGRES_DB }
+          : {}),
+        ...(externalEnv.POSTGRES_USER
+          ? { POSTGRES_USER: externalEnv.POSTGRES_USER }
+          : {}),
         MEMEX_AUTH_MODE: "serve",
         BETTER_AUTH_SECRET: credentials.serviceSecrets.BETTER_AUTH_SECRET,
         MEMEX_AUTH_DATABASE_PASSWORD:
