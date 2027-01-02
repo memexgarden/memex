@@ -1,5 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
-import workerSource from "./app-shell-service-worker.js?raw";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { bundleAppShellServiceWorker } from "../../build-config/web/app-shell-service-worker";
+
+let workerSource = "";
+
+beforeAll(async () => {
+  workerSource = await bundleAppShellServiceWorker();
+});
 
 const ORIGIN = "https://memex.example";
 const RUNTIME_CONFIG_CACHE = "memex-app-runtime-config-v1";
@@ -129,6 +135,10 @@ async function cachedBody(cacheStorage: FakeCacheStorage) {
 }
 
 describe("app-shell service worker /runtime-config.js", () => {
+  it("bundles to a standalone classic script with no unresolved imports", () => {
+    expect(workerSource).not.toMatch(/^\s*(?:import|export)\s/m);
+  });
+
   it("fetches past the HTTP cache and caches the config on a cold load", async () => {
     const { cacheStorage, dispatchFetch, fetchMock } = loadWorker(async () =>
       sameOriginResponse("config-1"),

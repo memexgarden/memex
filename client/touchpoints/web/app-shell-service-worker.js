@@ -6,180 +6,25 @@
  * refresh it in the background, like saved pages, fonts and icons.
  * Hashed assets use the cache first. Other requests go to the network.
  */
+import { Effect } from "effect";
+import {
+  ASSET_CACHE_PREFIX,
+  AppShellCacheStorage,
+  RUNTIME_ASSET_CACHE,
+  RUNTIME_CONFIG_CACHE,
+  SAVED_PAGE_CACHE,
+  STATIC_CACHE,
+} from "./app-shell-cache-storage.js";
 
-const SHELL_CACHE = "memex-app-shell-v1";
-const ASSET_CACHE_PREFIX = "memex-app-assets-";
-const RUNTIME_ASSET_CACHE = `${ASSET_CACHE_PREFIX}runtime`;
-const STATIC_CACHE = "memex-app-static-v1";
-const SAVED_PAGE_CACHE = "memex-mobile-saved-page-v1";
-const RUNTIME_CONFIG_CACHE = "memex-app-runtime-config-v1";
 const RUNTIME_CONFIG_URL = "/runtime-config.js";
 const SAVED_PAGE_URL = "/mobile-saved-page/";
 const LEGACY_MOBILE_OFFLINE_CACHE = "memex-mobile-dashboard-runtime-v1";
-const SHELL_KEY = "/__memex-app-shell__";
-const SHELL_META_KEY = "/__memex-app-shell-meta__";
-const VERSION_HEADER = "X-Memex-Shell-Version";
-const CACHED_AT_HEADER = "X-Memex-Shell-Cached-At";
-// This isolate has one SHELL_CACHE name. Instances over the same storage
-// share in-flight reads and invalidate the same snapshot.
-const shellReads = new WeakMap();
 const MANIFEST_URL = "/app-shell/manifest.json";
 const MANIFEST_PROTOCOL_VERSION = 1;
 const SHELL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const RESET_MESSAGE = "MEMEX_APP_SHELL_RESET";
 const WARM_SAVED_PAGE_MESSAGE = "MEMEX_WARM_MOBILE_SAVED_PAGE";
 const LEGACY_WARM_MOBILE_MESSAGE = "MEMEX_WARM_MOBILE_DASHBOARD_OFFLINE_CACHE";
-const OWN_CACHE_PREFIXES = [
-  "memex-app-shell-",
-  ASSET_CACHE_PREFIX,
-  "memex-app-static-",
-  "memex-mobile-saved-page-",
-  "memex-app-runtime-config-",
-];
-
-class AppShellCacheStorage {
-  constructor(cacheStorage) {
-    this.cacheStorage = cacheStorage;
-  }
-
-  async readShell() {
-    let read = shellReads.get(this.cacheStorage);
-    if (!read) {
-      read = this.loadShell();
-      shellReads.set(this.cacheStorage, read);
-    }
-    let shell;
-    try {
-      shell = await read;
-    } finally {
-      // Retry misses and failures. A late read must never overwrite a
-      // newer snapshot after a write or reset.
-      if (!shell && shellReads.get(this.cacheStorage) === read) {
-        shellReads.delete(this.cacheStorage);
-      }
-    }
-    return (
-      shell && {
-        response: new Response(shell.body, shell.init),
-        meta: { ...shell.meta },
-      }
-    );
-  }
-
-  async loadShell() {
-    const options = { cacheName: SHELL_CACHE };
-    const response = await this.cacheStorage.match(SHELL_KEY, options);
-    if (!response) {
-      return null;
-    }
-    const headers = new Headers(response.headers);
-    const version = headers.get(VERSION_HEADER);
-    const cachedAt = headers.get(CACHED_AT_HEADER);
-    let meta;
-    if (version !== null && cachedAt !== null) {
-      meta = { version, cachedAt: Number(cachedAt) };
-    } else {
-      const legacy = await this.cacheStorage.match(SHELL_META_KEY, options);
-      if (!legacy) {
-        return null;
-      }
-      meta = await legacy.json();
-    }
-    headers.delete(VERSION_HEADER);
-    headers.delete(CACHED_AT_HEADER);
-    return {
-      body: await response.arrayBuffer(),
-      init: {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      },
-      meta,
-    };
-  }
-
-  async writeShell(body, headers, meta) {
-    const cache = await this.cacheStorage.open(SHELL_CACHE);
-    await this.storeShell(cache, body, { headers }, meta);
-  }
-
-  async storeShell(cache, body, init, meta, renewedRead) {
-    const headers = new Headers(init.headers);
-    headers.set(VERSION_HEADER, meta.version);
-    headers.set(CACHED_AT_HEADER, String(meta.cachedAt));
-    await cache.put(SHELL_KEY, new Response(body, { ...init, headers }));
-    if (renewedRead && shellReads.get(this.cacheStorage) === renewedRead) {
-      shellReads.set(this.cacheStorage, Promise.resolve({ body, init, meta }));
-    } else {
-      shellReads.delete(this.cacheStorage);
-    }
-    await cache.delete(SHELL_META_KEY);
-  }
-
-  async renewShell(version, cachedAt) {
-    const read = shellReads.get(this.cacheStorage);
-    if (!read) {
-      return;
-    }
-    const shell = await read;
-    const cache = await this.cacheStorage.open(SHELL_CACHE);
-    if (
-      shell?.meta.version === version &&
-      shellReads.get(this.cacheStorage) === read
-    ) {
-      await this.storeShell(
-        cache,
-        shell.body,
-        shell.init,
-        { version, cachedAt },
-        read,
-      );
-    }
-  }
-
-  async deleteShell() {
-    await this.cacheStorage.delete(SHELL_CACHE);
-    shellReads.delete(this.cacheStorage);
-  }
-
-  match(request, options) {
-    return this.cacheStorage.match(request, options);
-  }
-
-  async put(cacheName, request, response) {
-    const cache = await this.cacheStorage.open(cacheName);
-    await cache.put(request, response);
-  }
-
-  async deleteAssetCachesExcept(keepCacheNames) {
-    const names = await this.cacheStorage.keys();
-    await Promise.all(
-      names
-        .filter(
-          (name) =>
-            name.startsWith(ASSET_CACHE_PREFIX) &&
-            !keepCacheNames.includes(name),
-        )
-        .map((name) => this.cacheStorage.delete(name)),
-    );
-  }
-
-  async deleteAll() {
-    const names = await this.cacheStorage.keys();
-    await Promise.all(
-      names
-        .filter((name) =>
-          OWN_CACHE_PREFIXES.some((prefix) => name.startsWith(prefix)),
-        )
-        .map((name) =>
-          name === SHELL_CACHE
-            ? this.deleteShell()
-            : this.cacheStorage.delete(name),
-        ),
-    );
-    shellReads.delete(this.cacheStorage);
-  }
-}
 
 class AppShellNetworkService {
   constructor(fetchImpl) {
@@ -257,13 +102,22 @@ class AppShellBackground {
     return [...urls];
   }
 
-  // No Effect: this file ships without a bundle.
-  async readCache(read) {
-    try {
-      return await read();
-    } catch (error) {
-      console.error("App shell cache is unreadable", error);
-    }
+  readCacheEffect(read) {
+    return Effect.tryPromise({
+      try: () => read(),
+      catch: (error) => error,
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          console.error("App shell cache is unreadable", error);
+          return undefined;
+        }),
+      ),
+    );
+  }
+
+  readCache(read) {
+    return Effect.runPromise(this.readCacheEffect(read));
   }
 
   matchCache(request, options) {
@@ -540,43 +394,64 @@ class AppShellBackground {
     return network;
   }
 
-  async handleRuntimeConfig(request, waitUntil) {
+  handleRuntimeConfigEffect(request, waitUntil) {
     const cacheRequest = new Request(new URL(RUNTIME_CONFIG_URL, this.origin));
-    const cached = await this.matchCache(cacheRequest, {
-      cacheName: RUNTIME_CONFIG_CACHE,
-    });
-    const network = this.network
-      .fetch(request, { cache: "no-store" })
-      .then((response) => {
-        const contentType = response.headers.get("Content-Type") ?? "";
-        if (
-          response.status === 200 &&
-          response.type === "basic" &&
-          contentType.includes("javascript")
-        ) {
-          waitUntil(
-            this.storage.put(
+    return Effect.gen({ self: this }, function* () {
+      const cached = yield* this.readCacheEffect(() =>
+        this.storage.match(cacheRequest, {
+          cacheName: RUNTIME_CONFIG_CACHE,
+        }),
+      );
+      const fetchAndCache = (awaitCacheWrite) =>
+        Effect.gen({ self: this }, function* () {
+          const response = yield* Effect.tryPromise({
+            try: () => this.network.fetch(request, { cache: "no-store" }),
+            catch: (error) => error,
+          });
+          const contentType = response.headers.get("Content-Type") ?? "";
+          if (
+            response.status === 200 &&
+            response.type === "basic" &&
+            contentType.includes("javascript")
+          ) {
+            const cacheWrite = this.storage.put(
               RUNTIME_CONFIG_CACHE,
               cacheRequest,
               response.clone(),
-            ),
+            );
+            if (awaitCacheWrite) {
+              yield* Effect.tryPromise({
+                try: () => cacheWrite,
+                catch: (error) => error,
+              });
+            } else {
+              waitUntil(cacheWrite);
+            }
+            return response;
+          }
+          return cached ?? response;
+        });
+      // A reinstall can give the same origin a different instance and public key.
+      if (cached && request.referrer) {
+        const path = new URL(request.referrer).pathname;
+        if (path === "/auth" || path === "/get-started") {
+          return yield* fetchAndCache(false).pipe(
+            Effect.catch(() => Effect.succeed(cached)),
           );
-          return response;
         }
-        return cached ?? response;
-      });
-    // A reinstall can give the same origin a different instance and public key.
-    if (cached && request.referrer) {
-      const path = new URL(request.referrer).pathname;
-      if (path === "/auth" || path === "/get-started") {
-        return network.catch(() => cached);
       }
-    }
-    if (cached) {
-      waitUntil(network.catch(() => undefined));
-      return cached;
-    }
-    return network;
+      if (cached) {
+        waitUntil(Effect.runPromise(Effect.ignore(fetchAndCache(true))));
+        return cached;
+      }
+      return yield* fetchAndCache(false);
+    });
+  }
+
+  handleRuntimeConfig(request, waitUntil) {
+    return Effect.runPromise(
+      this.handleRuntimeConfigEffect(request, waitUntil),
+    );
   }
 
   reset() {

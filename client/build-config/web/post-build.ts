@@ -12,6 +12,7 @@ import { createWebsiteVersionPayload } from "../../../scripts/build-tools/releas
 import type { BuildContext } from "../context";
 import { isMissingFileError } from "../fs-errors";
 import { clientDir } from "../paths";
+import { writeBundledAppShellServiceWorker } from "./app-shell-service-worker";
 import { buildMobileContentScriptBridgeHtml } from "./mobile-content-script-bridge";
 
 async function copyDirectoryContentsIfPresent(srcDir: string, destDir: string) {
@@ -147,10 +148,10 @@ export async function runWebPostBuild(ctx: BuildContext) {
     resolve(outDir, "mobile-dashboard-offline-runtime.js"),
     mobileOfflineRuntime.join("\n"),
   );
-  await copyFile(
-    resolve(clientDir, "touchpoints/web/app-shell-service-worker.js"),
-    resolve(outDir, "app-shell-service-worker.js"),
-  );
+  await writeBundledAppShellServiceWorker({
+    outDir,
+    minify: ctx.mode === "production",
+  });
 
   for (const sourceDir of sharedPublicFilesSourceDirs) {
     await copyDirectoryContentsIfPresent(sourceDir, publicFilesOutDir);
