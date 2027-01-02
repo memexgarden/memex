@@ -2,6 +2,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { changeEnvFile } from "../../../../server/launcher/env-file.mjs";
+import { resolveExternalServices } from "../../../../server/launcher/external-services.mjs";
 import { replaceEnvironmentValues } from "./environment-text.mjs";
 import { applyRailwayPerformance } from "./railway-operations.mjs";
 
@@ -95,7 +96,18 @@ export async function runPerformanceRequest(
     }
   }
 
-  const orderedRestartServices = sortServicesForRestart(rawRestartServices);
+  const externalEnv = options.env ?? process.env;
+  const externalSet = new Set(
+    resolveExternalServices({
+      mode: targetMode,
+      env: externalEnv,
+      pgHost: externalEnv.POSTGRES_HOST ?? "127.0.0.1",
+      qdrantUrl: externalEnv.QDRANT_URL ?? "",
+    }).externalServices,
+  );
+  const orderedRestartServices = sortServicesForRestart(
+    rawRestartServices.filter((service) => !externalSet.has(service)),
+  );
   const managedDeployment =
     options.managedDeployment ??
     process.env.MEMEX_MANAGED_DEPLOYMENT === "true";

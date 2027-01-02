@@ -51,6 +51,9 @@ const environmentSchema = z.object({
   MEMEX_INSTANCE_NAME: z.string().trim().min(1).max(120).default("Memex"),
   MEMEX_PUBLIC_ORIGIN: z.string().url(),
   MEMEX_DOCKER_INGRESS: z.enum(["direct", "proxy"]).optional(),
+  MEMEX_UPDATER_URL: optionalHttpUrlSchema,
+  POSTGRES_HOST: z.string().trim().optional(),
+  QDRANT_URL: optionalHttpUrlSchema,
   MEMEX_SERVER_VERSION: memexVersionSchema,
   MEMEX_MIN_EXTENSION_VERSION: memexVersionSchema,
   MEMEX_RECOMMENDED_EXTENSION_VERSION: memexVersionSchema.optional(),
@@ -135,6 +138,8 @@ export type SelfHostedServerConfig = {
   stateRoot: string;
   operationsDirectory: string;
   dockerIngress?: "direct" | "proxy";
+  dockerUpdaterUrl?: string;
+  externalServices: string[];
   releaseManifestUrl?: string;
   releasePublicKey?: string;
   releasePublicKeyFile?: string;
@@ -166,6 +171,32 @@ export type SelfHostedServerConfig = {
 
 function withoutTrailingSlash(value: string): string {
   return value.replace(/\/$/, "");
+}
+
+function isExternalServiceHost(host: string | undefined): boolean {
+  const normalized = (host ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[(.*)\]$/, "$1");
+  return (
+    normalized.length > 0 &&
+    !["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"].includes(normalized)
+  );
+}
+
+function parseExternalServices(parsed: {
+  dockerIngress?: "direct" | "proxy";
+  POSTGRES_HOST?: string;
+  QDRANT_URL?: string;
+}): string[] {
+  if (!parsed.dockerIngress) return [];
+  const external: string[] = [];
+  if (isExternalServiceHost(parsed.POSTGRES_HOST)) external.push("postgres");
+  if (parsed.QDRANT_URL) {
+    const qdrantHost = new URL(parsed.QDRANT_URL).hostname;
+    if (isExternalServiceHost(qdrantHost)) external.push("qdrant");
+  }
+  return external;
 }
 
 function parseCsv(value: string): string[] {
@@ -271,6 +302,14 @@ export function loadSelfHostedServerConfig(
     stateRoot: parsed.MEMEX_STATE_ROOT,
     operationsDirectory: `${withoutTrailingSlash(parsed.MEMEX_STATE_ROOT)}/operations`,
     dockerIngress: parsed.MEMEX_DOCKER_INGRESS,
+    dockerUpdaterUrl: parsed.MEMEX_UPDATER_URL
+      ? withoutTrailingSlash(parsed.MEMEX_UPDATER_URL)
+      : undefined,
+    externalServices: parseExternalServices({
+      dockerIngress: parsed.MEMEX_DOCKER_INGRESS,
+      POSTGRES_HOST: parsed.POSTGRES_HOST,
+      QDRANT_URL: parsed.QDRANT_URL,
+    }),
     releaseManifestUrl: parsed.MEMEX_RELEASE_MANIFEST_URL,
     releasePublicKey: parsed.MEMEX_RELEASE_PUBLIC_KEY?.trim() || undefined,
     releasePublicKeyFile: parsed.MEMEX_RELEASE_PUBLIC_KEY_FILE,

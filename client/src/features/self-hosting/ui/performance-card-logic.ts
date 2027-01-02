@@ -48,13 +48,31 @@ export function formatPerformanceServiceName(service: string): string {
   return SERVICE_LABELS[service] ?? service;
 }
 
+export function isSettingExternal(
+  setting: MemexPerformanceSettingDefinition,
+  externalServices?: string[],
+): boolean {
+  if (!externalServices || externalServices.length === 0) return false;
+  if (setting.restartServices.length === 0) return false;
+  const externalSet = new Set(externalServices);
+  return setting.restartServices.every((service) => externalSet.has(service));
+}
+
 export function formatSettingRestartText(
   setting: MemexPerformanceSettingDefinition,
+  externalServices?: string[],
 ): string {
-  if (setting.restartServices.length === 0) {
+  if (isSettingExternal(setting, externalServices)) {
+    return "Set in .env (applies on docker compose up -d)";
+  }
+  const externalSet = new Set(externalServices ?? []);
+  const localServices = setting.restartServices.filter(
+    (service) => !externalSet.has(service),
+  );
+  if (localServices.length === 0) {
     return "Applies without restart";
   }
-  const labels = setting.restartServices.map((service, index) => {
+  const labels = localServices.map((service, index) => {
     const label = formatPerformanceServiceName(service);
     if (index === 0) return label;
     return label.charAt(0).toLowerCase() + label.slice(1);
@@ -85,11 +103,16 @@ export function computePerformanceChanges(params: {
     };
   }
 
+  const externalSet = new Set(catalogue.externalServices ?? []);
   const changedSettings = current
     ? catalogue.settings.filter(
-        (setting) => current.values[setting.id] !== draftValues[setting.id],
+        (setting) =>
+          !isSettingExternal(setting, catalogue.externalServices) &&
+          current.values[setting.id] !== draftValues[setting.id],
       )
-    : catalogue.settings;
+    : catalogue.settings.filter(
+        (setting) => !isSettingExternal(setting, catalogue.externalServices),
+      );
 
   const hasChanges =
     current === null ||
@@ -102,6 +125,7 @@ export function computePerformanceChanges(params: {
 
   for (const setting of changedSettings) {
     for (const service of setting.restartServices) {
+      if (externalSet.has(service)) continue;
       if (!seenServices.has(service)) {
         seenServices.add(service);
         allServiceOrder.push(service);
